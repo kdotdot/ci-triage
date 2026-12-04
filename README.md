@@ -1,0 +1,23 @@
+Install (DATA ACQUIRE):
+
+Install python dependencies:
+
+``` pip install -r data/requirements.txt```
+
+Install gh:
+macos: brew install gh
+ubuntu: sudo apt-get install gh
+fedora: sudo dnf install gh
+
+``` gh auth login --hostname github.com --web ```
+
+Update .zshrc / .bashrc:
+``` export GITHUB_TOKEN="$(gh auth token)"  ```
+
+Install rust & rtk:
+
+curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh | sh
+
+export DATASETS_DIR="~/Datasets"
+export MODELS_DIR="~/models"
+export GITHUB_TOKEN="$(gh auth token)"
