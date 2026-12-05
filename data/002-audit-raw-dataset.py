@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import os
+import random
 import re
 import statistics
 import sys
@@ -13,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 
+SELECTION_SEED = 42
 FAILURES = {'failure', 'timed_out'}
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)')
 TIMESTAMP = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s?')
@@ -507,6 +509,67 @@ def grouped(rows, key):
     return groups
 
 
+def select_one_per_run(rows, seed=SELECTION_SEED):
+    """Select at most one readable failed job per (repo, runId), across all attempts.
+
+    Prefer valid samples, then eligible suspect samples. Sample uniformly among
+    distinct eligible job identities, not physical files. Prefer hierarchical
+    storage over legacy for copies of the same identity at equal validity.
+    No log content, labels or retry outcome is used to rank eligible jobs.
+    """
+    def eligible(row):
+        return (row['validationStatus'] in ('valid', 'suspect')
+                and row['sha256'] is not None
+                and row['conclusion'] in FAILURES
+                and not any(issue.startswith('mismatch_') or issue == 'job_not_in_attempt_jobs'
+                            for issue in row['validationIssues']))
+
+    groups = grouped(rows, lambda r: (r['repo'], r['runId']))
+    selected, decisions = [], []
+    for (repo, run_id), members in sorted(groups.items()):
+        candidates = [r for r in members if eligible(r)]
+        valid = [r for r in candidates if r['validationStatus'] == 'valid']
+        pool = valid or candidates
+        identities = grouped(pool, lambda r: (r['runAttempt'], r['jobId']))
+        representatives = [min(copies, key=lambda r: (r['storageLayout'] != 'hierarchical', r['id'], r['rawPath']))
+                           for _, copies in sorted(identities.items())]
+        # Independent seed per run: stable if input order changes or other runs are added.
+        run_seed = hashlib.sha256(json.dumps([seed, repo, run_id], ensure_ascii=False,
+                                             separators=(',', ':')).encode('utf-8')).digest()
+        chosen = random.Random(run_seed).choice(representatives) if representatives else None
+        if chosen is not None:
+            selected.append(chosen)
+        representative_ids = {id(r) for r in representatives}
+        decisions.append(dict(repo=repo, runId=run_id,
+                              selectedSampleId=chosen['id'] if chosen else None,
+                              eligibleJobIdentities=len(identities),
+                              candidateCount=len(members),
+                              excluded=[dict(sampleId=r['id'], rawPath=r['rawPath'],
+                                             validationStatus=r['validationStatus'],
+                                             validationIssues=r['validationIssues'],
+                                             reason=('ineligible' if not eligible(r) else
+                                                     'lower_validation_priority' if valid and r['validationStatus'] != 'valid' else
+                                                     'duplicate_storage' if id(r) not in representative_ids else
+                                                     'other_job_in_run'))
+                                        for r in sorted(members, key=lambda r: (r['id'], r['rawPath'])) if r is not chosen]))
+    selected.sort(key=lambda r: r['id'])
+    if len({(r['repo'], r['runId']) for r in selected}) != len(selected):
+        raise ValueError('Run selection produced duplicate runs')
+    by_repo = {}
+    for repo, members in sorted(grouped(rows, lambda r: r['repo']).items()):
+        kept = [r for r in selected if r['repo'] == repo]
+        by_repo[repo] = dict(discoveredSamples=len(members),
+                             discoveredRuns=len({r['runId'] for r in members}),
+                             selectedSamples=len(kept), selectedValid=sum(r['validationStatus'] == 'valid' for r in kept),
+                             excludedSamples=len(members)-len(kept))
+    return selected, dict(policy='one_job_per_repository_run', seed=seed,
+                          discoveredSamples=len(rows), discoveredRuns=len(groups),
+                          discoveredValidationStatus=status_counts(rows),
+                          selectedSamples=len(selected), excludedSamples=len(rows)-len(selected),
+                          runsWithoutEligibleLog=len(groups)-len(selected),
+                          byRepository=by_repo, runs=decisions)
+
+
 def execution_statistics(rows):
     def scalar(field):
         counts = Counter(r[field] if r[field] is not None else '(desconocido)' for r in rows)
@@ -594,7 +657,7 @@ def make_report(rows):
                 frequencySampleCount=len(observed),
                 outputPatterns=frequency(observed, 'patternCounts', set(PATTERNS)|{'timestamp','ansi','blank','repeated_lines'}),
                 limitations=['No se detectan herramientas ni ecosistemas; los patrones de salida son heurísticos y no son etiquetas de causa.',
-                             'A missing log is counted only for an existing failed_jobs directory; unselected jobs are not missing samples.',
+                             'Missing logs are detected during discovery and audit; excluded samples are recorded in runSelection, not counted in the selected summary.',
                              'Valid means local checks passed, not proof of complete original CI output.',
                              'Related jobs may have different causes; matrix structure and root cause are not inferred.',
                              'Matching requires unique exact job name and explicit equal SHA in the same run; it is still a heuristic, not proof of flaky behavior.',
@@ -606,7 +669,7 @@ def make_report(rows):
                              'createdAt is run.created_at, not acquisition time; collectedAt is null.',
                              'Sizes include all readable files; valid-only distributions also provided. P75/P90/P95/P99 use nearest rank.',
                              'Repeated lines count excess identical nonblank lines after removing timestamps and ANSI for counting only.',
-                             'Legacy files are retained and may duplicate hierarchical samples.'])
+                             'Legacy files are retained; physical copies do not increase the probability of selecting a job.'])
 
 
 def tri_counts(rows, key):
@@ -619,7 +682,7 @@ def md_cell(value):
 
 def execution_markdown(report):
     out = ['', '## Distribución de ejecuciones', '',
-           'Los recuentos se refieren a muestras descubiertas (incluidas las inválidas y las copias legacy); no representan todos los jobs de GitHub. Las etiquetas de runner y los steps fallidos pueden solaparse.']
+           'Los recuentos se refieren a las muestras seleccionadas para el manifiesto; no representan todos los jobs de GitHub. Las etiquetas de runner y los steps fallidos pueden solaparse.']
     for title, key in [('Workflows por repositorio', 'byWorkflow'), ('Jobs por repositorio', 'byJobName')]:
         out += ['', f'### {title}', '', '| Repositorio | Nombre | Total | valid | suspect | invalid |',
                 '|---|---|---:|---:|---:|---:|']
@@ -723,7 +786,7 @@ def field_dictionary():
             'matchingJobPassedLater': 'Existe un job correspondiente posterior completado con success y evidencia de ejecución.'}),
     ]
     out = ['', '## Diccionario de campos: manifest.jsonl', '',
-           'Una línea JSON por muestra descubierta. null indica información desconocida, ausente o inválida; una lista vacía disponible no equivale a una lista desconocida. Los tres indicadores finales de retryHistory son trivalentes: true, false (negativa respaldada por la información local) o null.']
+           'Una línea JSON por muestra seleccionada. null indica información desconocida, ausente o inválida; una lista vacía disponible no equivale a una lista desconocida. Los tres indicadores finales de retryHistory son trivalentes: true, false (negativa respaldada por la información local) o null.']
     for title, fields in sections:
         out += ['', f'### {title}', '', '| Campo | Descripción |', '|---|---|']
         out += [f'| `{key}` | {value} |' for key, value in fields.items()]
@@ -759,7 +822,20 @@ def markdown(report):
     out = ['# Auditoría del dataset de logs originales', '',
            f"Muestras: **{s['total']}** · Válidas: **{s['valid']}** · Sospechosas: **{s['suspect']}** · Inválidas: **{s['invalid']}**.",
            f"Identidades de job distintas: {report['distinctJobIdentities']}; válidas: {s['distinctValidJobIdentities']}.", '',
-           '## Cobertura', '']
+           ]
+    if 'runSelection' in report:
+        selection = report['runSelection']
+        out += ['## Selección: un job-log por run', '',
+                f"Descubiertas: **{selection['discoveredSamples']}** muestras en **{selection['discoveredRuns']}** runs; seleccionadas: **{selection['selectedSamples']}**; excluidas: **{selection['excludedSamples']}**.",
+                f"Runs sin log elegible: {selection['runsWithoutEligibleLog']}. Semilla: {selection['seed']}.",
+                'Se agrupa por (repo, runId), incluyendo todos los attempts. Se priorizan muestras valid sobre suspect elegibles, y se elige aleatoriamente entre identidades de job distintas. No se elige por longitud, diagnóstico ni éxito posterior. Las copias legacy no cuentan dos veces.',
+                'Se excluyen logs inválidos, sin fallo confirmado o con contradicciones explícitas de identidad. Las muestras excluidas y los motivos constan en runSelection.runs de dataset-audit.json. El historial de reintentos se conserva completo según los metadatos locales.',
+                '', '| Repositorio | Muestras descubiertas | Runs descubiertos | Seleccionadas | Válidas seleccionadas | Excluidas |',
+                '|---|---:|---:|---:|---:|---:|']
+        for repo, counts in selection['byRepository'].items():
+            out.append('| ' + md_cell(repo) + ' | ' + ' | '.join(str(counts[k]) for k in ('discoveredSamples', 'discoveredRuns', 'selectedSamples', 'selectedValid', 'excludedSamples')) + ' |')
+        out += ['', 'Las estadísticas restantes se calculan sobre el manifiesto seleccionado, no sobre todos los archivos descubiertos.', '']
+    out += ['## Cobertura', '']
     for title,key in [('Repositorios','byRepository')]:
         out += [f'### {title}', '', '| Grupo | Total | valid | suspect | invalid | Jobs válidos distintos |', '|---|---:|---:|---:|---:|---:|']
         for k,v in report[key].items():
@@ -777,7 +853,7 @@ def markdown(report):
             f"- Grupos de jobs relacionados por run: {len(report['relatedRunGroups'])}.",
             f"- Grupos de jobs del mismo intento (posibles jobs matriciales): {len(report['relatedSameAttemptGroups'])}.",
             f"- Grupos de jobs relacionados por commit y repositorio: {len(report['relatedCommitGroups'])}.",
-            '', 'Los miembros de cada grupo están en `dataset-audit.json`. No se elimina ninguna muestra.', '',
+            '', 'Los miembros de cada grupo de muestras seleccionadas están en `dataset-audit.json`. No se elimina ningún archivo original.', '',
             '## Metadatos', '', '| Recurso | Disponible | Ausente | Inválido | Inconsistente |','|---|---:|---:|---:|---:|']
     for k,v in report['metadataAvailability'].items():
         out.append(f"| {k} | {v.get('available',0)} | {v.get('missing',0)} | {v.get('invalid',0)} | {v.get('inconsistent',0)} |")
@@ -809,6 +885,7 @@ def write_atomic(path, text):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--seed', type=int, default=SELECTION_SEED, help='Reproducible selection seed (default: 42)')
     parser.add_argument('--output-dir', type=Path, help='Output directory (default: $DATASETS_DIR/raw_gh_logs/audit/)')
     args = parser.parse_args(argv)
     if not os.environ.get('DATASETS_DIR'):
@@ -828,8 +905,14 @@ def main(argv=None):
             rows.append(audit_sample(entry, datasets))
             if len(rows) % 25 == 0:
                 print(f'Auditadas {len(rows)} muestras', file=sys.stderr)
-        rows.sort(key=lambda r:r['id'])
+        discovered = rows
+        # All samples are audited first, preserving complete retry metadata.
+        rows, selection = select_one_per_run(discovered, args.seed)
         report = make_report(rows)
+        report['runSelection'] = selection
+        report['limitations'].append('One representative per repository/run; distinct runs may still share a commit or failure. Selection changes the sampling distribution, not the original files.')
+        if (output / 'splits').exists():
+            print('AVISO: existen splits previos; no se modifican. Genera una nueva versión de split antes de usar este manifiesto.', file=sys.stderr)
         output.mkdir(parents=True, exist_ok=True)
         write_atomic(output/'manifest.jsonl', ''.join(json.dumps(r, ensure_ascii=False, sort_keys=True)+'\n' for r in rows))
         write_atomic(output/'teacher-metadata.jsonl', ''.join(json.dumps(teacher_metadata(r), ensure_ascii=False, sort_keys=True)+'\n' for r in rows))
@@ -840,6 +923,7 @@ def main(argv=None):
         return 1
     s=report['summary']
     print(f"Muestras: {s['total']} | valid: {s['valid']} | suspect: {s['suspect']} | invalid: {s['invalid']}")
+    print(f"Descubiertas: {selection['discoveredSamples']} | runs: {selection['discoveredRuns']} | excluidas: {selection['excludedSamples']} | runs sin log elegible: {selection['runsWithoutEligibleLog']}")
     print(f'Resultados: {output}')
     return 0
 

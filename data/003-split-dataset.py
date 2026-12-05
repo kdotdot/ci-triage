@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic, group-disjoint train/dev/eval split of audited CI logs.
 
+Input: at most one selected job-log per (repo, runId), produced by 002.
 Only fixed, label-free identity and content fingerprints are used to split.
 Do not use the fingerprinting rules as diagnostic preprocessing rules.
 Standard library only. Outputs are frozen in a new directory (no overwrite).
@@ -51,6 +52,24 @@ def read_jsonl(path, key):
                 raise ValueError(f'{path}:{number}: duplicate {key}: {row[key]}')
             rows[row[key]] = row
     return rows
+
+
+def validate_run_selection(rows):
+    """The upstream 002 auditor is the only place where a job is selected."""
+    seen = {}
+    for sid, row in rows.items():
+        repo, run_id = row.get('repo'), row.get('runId')
+        if not isinstance(repo, str) or not repo.strip() or type(run_id) is not int or run_id <= 0:
+            raise ValueError(f'{sid}: missing/invalid repo or runId; rerun 002')
+        for field in ('runAttempt', 'jobId'):
+            if type(row.get(field)) is not int or row[field] <= 0:
+                raise ValueError(f'{sid}: missing/invalid {field}; rerun 002')
+        key = (repo.lower(), run_id)
+        if key in seen:
+            raise ValueError(f'Multiple job-logs for {repo} run {run_id}: {seen[key]} and {sid}; '
+                             'rerun 002-audit-raw-dataset.py (one job-log per run)')
+        seen[key] = sid
+    return len(seen)
 
 
 def write_jsonl(path, rows):
@@ -336,6 +355,8 @@ def check_split(rows, membership, groups, edges):
 def report_markdown(report):
     out = ['# Auditoría del split', '',
            f"Muestras elegibles: **{report['eligible']}** · Componentes independientes detectados: **{report['groups']}**.",
+           f"Manifiesto de origen: {report['sourceSamples']} muestras / {report['sourceRuns']} runs únicos.",
+           'Un único job-log por (repo, runId); no se vuelve a seleccionar ningún representante en el split.',
            '', '| Repositorio | Train (objetivo) | Dev (objetivo) | Eval (objetivo) |', '|---|---:|---:|---:|']
     for repo, d in report['byRepository'].items():
         out.append('| ' + repo + ' | ' + ' | '.join(f"{d[p]} ({d['target'][p]})" for p in PARTS) + ' |')
@@ -358,7 +379,7 @@ def report_markdown(report):
             '- PR no asociado no significa PR inexistente. No se agrupa por rama, workflow o repositorio completo.',
             '- Split dentro de los mismos repositorios; no mide generalización a repositorios nuevos.',
             '- No estratifica por causa: las etiquetas no intervienen en el split.',
-            '- Conserva duplicados dentro de cada split; tenerlos en cuenta en las métricas y muestreo.',
+            '- Conserva posibles duplicados entre runs distintos dentro del mismo split; un log por run no garantiza independencia causal.',
             '- No usar eval para diseñar patrones, prompt, hiperparámetros ni selección del modelo.',
             '- Dev se usa para seleccionar configuraciones, no para descubrir patrones si estos deben proceder exclusivamente de train.',
             '- Manifiestos congelados: no regenerar el split tras observar resultados.', '']
@@ -397,6 +418,7 @@ def main(argv=None):
         source_hashes = dict(manifest=sha_file(manifest_path), teacherMetadata=sha_file(teacher_path))
         all_rows = read_jsonl(manifest_path, 'id')
         teacher = read_jsonl(teacher_path, 'sampleId')
+        source_runs = validate_run_selection(all_rows)
         if set(all_rows) != set(teacher):
             raise ValueError('Manifest and teacher metadata IDs disagree; rerun 002')
         if not all(isinstance(rec.get('metadata'), dict) for rec in teacher.values()):
@@ -413,6 +435,7 @@ def main(argv=None):
         groups, edges, relations, pr_status, compared = build_groups(rows, root, SKETCH_SIZE)
         membership, targets, counts, assigned = assign_groups(groups, rows, args.train_per_repo, args.seed)
         check_split(rows, membership, groups, edges)
+        validate_run_selection(rows)
         if source_hashes != dict(manifest=sha_file(manifest_path), teacherMetadata=sha_file(teacher_path)):
             raise ValueError('Input manifests changed during split; retry with frozen input')
         warnings = []
@@ -425,7 +448,9 @@ def main(argv=None):
                 warnings.append(f'{repo}: no samples in {", ".join(missing)}; groups not broken to force coverage.')
         if any(pr_status.get(k, 0) for k in ('missing_run', 'unknown', 'no_association')):
             warnings.append('PR associations are incomplete; commits/runs and content checks still apply.')
-        report = dict(schemaVersion=1, seed=args.seed, trainPerRepoTarget=args.train_per_repo,
+        report = dict(schemaVersion=2, seed=args.seed, trainPerRepoTarget=args.train_per_repo,
+                      samplePolicy='one_job_per_repository_run', sourceSamples=len(all_rows),
+                      sourceRuns=source_runs, eligibleRuns=len(rows),
                       sourceHashes=source_hashes, sourceManifest=str(manifest_path), sourceTeacherMetadata=str(teacher_path),
                       eligible=len(rows), excludedByStatus=dict(excluded), includeSuspect=args.include_suspect,
                       groups=len(groups), largestGroup=max(map(len, groups.values())),

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Offline Qwen3 token audit. No model weights, generation, GPU or log reduction."""
+"""Offline Qwen3 token audit of one selected job-log per repository/run.
+No model weights, generation, GPU or log reduction. Run 002 first.
+"""
 from __future__ import annotations
 
 import argparse
@@ -64,6 +66,24 @@ def read_jsonl(path, key):
     return records
 
 
+def validate_run_selection(rows):
+    """The upstream 002 auditor is the only place where a job is selected."""
+    seen = {}
+    for sid, row in rows.items():
+        repo, run_id = row.get('repo'), row.get('runId')
+        if not isinstance(repo, str) or not repo.strip() or type(run_id) is not int or run_id <= 0:
+            raise ValueError(f'{sid}: missing/invalid repo or runId; rerun 002')
+        for field in ('runAttempt', 'jobId'):
+            if type(row.get(field)) is not int or row[field] <= 0:
+                raise ValueError(f'{sid}: missing/invalid {field}; rerun 002')
+        key = (repo.lower(), run_id)
+        if key in seen:
+            raise ValueError(f'Multiple job-logs for {repo} run {run_id}: {seen[key]} and {sid}; '
+                             'rerun 002-audit-raw-dataset.py (one job-log per run)')
+        seen[key] = sid
+    return len(seen)
+
+
 def physical_lines(raw):
     # Match the current 003: split only on LF and remove CR only from CRLF.
     parts = raw.split(b'\n')
@@ -106,6 +126,7 @@ def chat_count(tokenizer, prompt, payload, thinking, retry=False):
 
 def measure(row, metadata, root, tokenizer, prompt, args, capabilities):
     result = dict(sampleId=row['id'], repo=row.get('repo'), rawPath=row.get('rawPath'),
+                  runId=row['runId'], runAttempt=row['runAttempt'], jobId=row['jobId'],
                   validationStatus=row.get('validationStatus'), lines=row.get('lines'),
                   logSha256=row.get('sha256'), promptTokens=args.prompt_tokens,
                   status='unmeasurable', error=None)
@@ -179,7 +200,7 @@ def report_for(rows, args, provenance):
         statuses[row['validationStatus'] or '(unknown)'].append(row)
     largest = sorted((r for r in rows if r['status'] == 'measured'),
                      key=lambda r: (-r['requiredContextTokens'], r['sampleId']))[:15]
-    return dict(schemaVersion=1, configuration=provenance, summary=summarize(rows, args),
+    return dict(schemaVersion=2, configuration=provenance, summary=summarize(rows, args),
                 byRepository={k: summarize(v, args) for k, v in sorted(groups.items())},
                 byValidationStatus={k: summarize(v, args) for k, v in sorted(statuses.items())},
                 largestSamples=largest,
@@ -192,7 +213,11 @@ def markdown(report):
         return '—' if v is None else str(v)
     out = ['# Auditoría del presupuesto de tokens (Qwen3)', '',
            f"Muestras: **{s['total']}** · Medidas completas: **{s['measured']}** · No medibles: **{s['unmeasurable']}**.", '',
+           'Cada muestra corresponde a un único job-log seleccionado por (repo, runId) en 002.', '',
            '## Configuración', '',
+           f"- Runs únicos: {cfg['uniqueRuns']}; política: `{cfg['samplePolicy']}`.",
+           f"- SHA-256 del manifiesto: `{cfg['sourceHashes']['manifest']}`.",
+           f"- SHA-256 de teacher metadata: `{cfg['sourceHashes']['teacherMetadata']}`.",
            f"- Tokenizador: `{cfg['tokenizerPath']}` (Transformers {cfg['transformersVersion']}).",
            f"- Prompt: `{cfg['promptPath']}`; **{cfg['promptTokens']} tokens** aislado.",
            f"- Thinking: `{cfg['thinking']}`; primer triage simulado: `{cfg['firstTriage']}`.",
@@ -211,7 +236,7 @@ def markdown(report):
     for c in s['coverage']:
         out.append('| '+' | '.join(fmt(c[x]) for x in ('contextTokens','inputBudget','fits','exceeds','unmeasurable','percentMeasured','percentAll'))+' |')
     out += ['', '## Cobertura por estado de validación', '',
-            'El recuento incluye todas las filas del manifiesto, incluso suspect, invalid, legacy y anotadas previamente. Medible no equivale a elegible para etiquetado.', '',
+            'El recuento incluye todos los representantes presentes en el nuevo manifiesto (incluidos suspect y legacy si fueron seleccionados). Los jobs excluidos por 002 no se miden. Medible no equivale a elegible para etiquetado.', '',
             '| Estado | Contexto | Total | Medibles | Caben | % todas |', '|---|---:|---:|---:|---:|---:|']
     for k, g in report['byValidationStatus'].items():
         for c in g['coverage']:
@@ -242,6 +267,7 @@ def markdown(report):
         out += ['', 'Ninguna.']
     out += ['', '## Diccionario de campos', '', '| Campo | Significado |', '|---|---|',
             '| `sampleId`, `repo`, `rawPath` | Identidad, repositorio y ruta del log original. |',
+            '| `runId`, `runAttempt`, `jobId` | Identidad del run y del job-log representante, sin modificar los IDs de 002. |',
             '| `validationStatus`, `lines`, `logSha256` | Estado, líneas físicas y hash procedentes del manifiesto. |',
             '| `promptTokens` | Tokens del prompt aislado; constante para toda la auditoría. |',
             '| `status`, `error` | Medición completa o no medible, con motivo si falla. |']
@@ -299,10 +325,17 @@ def main(argv=None):
         audit = (root/'raw_gh_logs'/'audit').resolve()
         if not audit.is_relative_to(root/'raw_gh_logs'):
             raise ValueError('audit directory must be under raw_gh_logs')
-        manifest = read_jsonl(audit/'manifest.jsonl', 'id')
-        teacher = read_jsonl(audit/'teacher-metadata.jsonl', 'sampleId')
+        manifest_path = audit/'manifest.jsonl'
+        teacher_path = audit/'teacher-metadata.jsonl'
+        source_hashes = dict(manifest=sha(manifest_path.read_bytes()),
+                             teacherMetadata=sha(teacher_path.read_bytes()))
+        manifest = read_jsonl(manifest_path, 'id')
+        teacher = read_jsonl(teacher_path, 'sampleId')
+        unique_runs = validate_run_selection(manifest)
         if manifest.keys() != teacher.keys():
             raise ValueError('Manifest and teacher metadata IDs disagree; rerun 002')
+        if not manifest:
+            raise ValueError('Empty selected manifest; rerun 002 with eligible logs')
         prompt_path = args.prompt.expanduser().resolve()
         prompt = prompt_path.read_text(encoding='utf-8')
         capabilities = json.loads(args.local_fix_capabilities.expanduser().read_text(encoding='utf-8')) if args.local_fix_capabilities else {}
@@ -320,7 +353,10 @@ def main(argv=None):
         if not tokenizer.chat_template:
             raise ValueError('Tokenizer lacks a chat template')
         args.prompt_tokens = count(tokenizer, prompt)
-        provenance = dict(tokenizerPath=str(tokenizer_path), transformersVersion=transformers.__version__,
+        provenance = dict(samplePolicy='one_job_per_repository_run', uniqueRuns=unique_runs,
+                          sourceManifest=str(manifest_path), sourceTeacherMetadata=str(teacher_path),
+                          sourceHashes=source_hashes,
+                          tokenizerPath=str(tokenizer_path), transformersVersion=transformers.__version__,
                           tokenizerModelMaxLength=tokenizer.model_max_length,
                           tokenizerFilesSha256={p.name: sha(p.read_bytes()) for p in sorted(tokenizer_path.iterdir())
                                                 if p.is_file() and p.name in ('tokenizer.json','tokenizer_config.json','vocab.json','merges.txt','chat_template.jinja','special_tokens_map.json','added_tokens.json')},
@@ -332,6 +368,9 @@ def main(argv=None):
             rows.append(measure(row, teacher[sid].get('metadata'), root, tokenizer, prompt, args, capabilities))
             if i % 25 == 0 or i == len(manifest):
                 print(f'Analizadas {i}/{len(manifest)} muestras', file=sys.stderr, flush=True)
+        if source_hashes != dict(manifest=sha(manifest_path.read_bytes()),
+                                 teacherMetadata=sha(teacher_path.read_bytes())):
+            raise ValueError('Input manifests changed during token audit; rerun with stable input')
         report = report_for(rows, args, provenance)
         atomic_write(audit/'token-manifest.jsonl', ''.join(compact(r)+'\n' for r in rows))
         atomic_write(audit/'token-audit.json', json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False)+'\n')
