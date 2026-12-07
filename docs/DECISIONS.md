@@ -18,7 +18,7 @@ La pregunta central de la prueba es esta:
 **Restricción dura:** como máximo el 3 % de los fallos reales (`test`, `type`, `build`) termina en `retry`.
 ```
 
-Se entiende que build/infra/unknown no son fallos reales? El hard-limit no aplica a local-fix?
+La restricción dura incluye test, type y build; no incluye infra, flaky, lint ni unknown, y se aplica a retry, no a local-fix. Esto no implica que las demás categorías sean inocuas.
 
 RQ extras (mias):
 
@@ -72,15 +72,21 @@ Tenemos que determinar experimentalmente cuál es el sistema de menor complejida
 
 ### Decisión: Seleccionar la acción adecuada
 
-Politica de decision
+Política de decisión: elegibilidad de las acciones de referencia (v4).
 
-Flaky - Retry->Escalate 
-Lint  - Local fix->Escalate
-Type  - Escalate
-Test  - Escalate
-Build - Escalate
-Infra - Retry | Escalate | Needs-human
-Unknown - Escalate | Needs-human
+| Cause | retry | local-fix | escalate | needs-human |
+|---|---|---|---|---|
+| flaky | Sí | No | Sí | Sí |
+| lint | No | Sí | Sí | Sí |
+| type | No | No | Sí | Sí |
+| test | No | No | Sí | Sí |
+| build | No | No | Sí | Sí |
+| infra | Sí | No | Sí | Sí |
+| unknown | No | No | Sí | Sí |
+
+Elegibilidad no equivale a obligatoriedad. Retry requiere indicios de recuperabilidad; local-fix requiere indicios de una corrección mecánica segura; needs-human requiere una intervención humana necesaria respaldada por evidencia. Escalate es el fallback. El profesor y el anotador humano usan los mismos criterios y no necesitan `--first-triage` ni `--local-fix-capabilities`. No se añade historial simulado ni se inventan capacidades. Un log parcial genera cautela, no una prohibición automática. Los reintentos históricos solo corroboran la causa retrospectiva; la acción se elige con la evidencia disponible al fallo.
+
+En producción se conserva el campo `previousAttempts` del contrato y se impide retry consecutivo para el mismo SHA; ante historial desconocido se escala. Las capacidades efectivamente implementadas se verifican antes de autorizar local-fix. La etiqueta de referencia no demuestra resolución ni autoriza ejecutar una acción. El 3 % se mide sobre causas reales verificadas, no sobre las causas predichas.
 
 Existen casos en los que type build o incluso test podrian solucionarse de manera automatica (local-fix). Type: Regeneracion de tipos desactualizados. Buid: Cache corrupta o lockfile desactualizado. Se plantea de momento como future-work.
 
@@ -315,7 +321,7 @@ Es dificil determinar la diferencia entre build, test e infra. Por ejemplo este 
 El test falla por "Timeout waiting for browser logs.." Seria test o infra?
 ChatGPT lo marca como "unknown.." Yo creo que seria mas correcto asignar test o infra. Es abstracto..
 
-Merge conflicts se clasifican como infra y action "needs-human"/ "escalate"
+Por convención del dataset, los conflictos de merge explícitos que bloquean checkout/merge se clasifican como infra; escalate o needs-human según la intervención necesaria, no retry por defecto.
 
 Muchos ejemplos en pnpm/pnpm unknown. Unknown root cause. /usr/bin/bash -e {0} exits with code 1. Posible overfit.
 
@@ -324,7 +330,7 @@ Sospecho que los errores de lint no suelen ocurrir porque los detecta el IDE.
 
 TODO: Buscar un repositorio typescript mas pekenio..
 
-## Local fix capabilities
+## Local fix capabilities (solo ejecución real, no anotación)
 
 pnpm exec oxlint --fix .
 
@@ -463,7 +469,7 @@ Si un test ejecuta ese código y obtiene una excepción TypeError, sería test, 
 
 ## Test
 
-Fallo de una prueba automatizada provocado por un defecto en el comportamiento del sistema evaluado.
+Fallo de una prueba automatizada provocado por un defecto funcional del sistema evaluado o del propio código de prueba (por ejemplo, una aserción incorrecta).
 
 El programa no cumple el comportamiento esperado, sus invariantes o sus requisitos funcionales.
 
@@ -552,7 +558,7 @@ Error during build
 
 Fallo provocado por problemas del entorno de ejecución del CI o de servicios externos necesarios para completar el trabajo, sin evidencia suficiente de que su origen sea un defecto del proyecto.
 
-El fallo se encuentra en la infraestructura que ejecuta, aloja o proporciona recursos a la aplicación.
+El fallo se encuentra en la infraestructura que ejecuta, aloja o proporciona recursos a la aplicación. Por convención, también se incluyen conflictos de merge explícitos que bloquean checkout/merge.
 
 <!-- Criterios de inclusión:
 - Desconexión del runner.
@@ -642,6 +648,13 @@ Podría tratarse de flaky, lint, type, test, build o infra.
 
 Defecto intermitente en producción: test, no flaky
 
-Test determinista incorrectamente implementado, sin defecto de producción: unknown, si aplicamos estrictamente las definiciones
+Test determinista incorrectamente implementado, sin defecto de producción: test si se establece un defecto funcional del test; unknown si no se puede distinguir la causa. Esta extensión de la definición del enunciado evita etiquetar como flaky los errores deterministas de pruebas.
 
 Varios fallos independientes en un mismo job: Priorizar la causa cuya omisión supondría mayor riesgo
+
+## Pipeline y política de referencia v4
+
+- 001 conserva logs y metadatos de todos los intentos; 002 selecciona como máximo un job-log por repo/run y genera el manifiesto y la proyección diagnóstica `teacher-metadata.jsonl`.
+- 003 divide TRAIN/EVAL con objetivo 75/25 por repositorio (configurable); grupos indivisibles por identidad, commit, PR y hashes exactos raw/normalizado. No hay DEV ni similitud aproximada. La selección de configuraciones se realiza en TRAIN.
+- Los profesores local y OpenRouter reciben la misma proyección congelada de 002, con el log original numerado por LF (CRLF cuenta como una línea), `logCoverage` explícito y el mismo `AI_GEN_LABELING_PROMPT_v4.md`. El profesor local puede optar por extractos explícitos; el remoto omite logs excesivos, sin truncarlos. La auditoría de tokens usa la plantilla Qwen, no estima exactamente tokens de OpenRouter.
+- El etiquetador manual utiliza la misma taxonomía y elegibilidad. Los registros IA son unreviewed; los manuales verified. Las anotaciones anteriores se conservan: deben revisarse bajo v4 cuando corresponda, sin reasignar EVAL para ajustar la política.
