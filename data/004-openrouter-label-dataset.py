@@ -112,7 +112,7 @@ def annotate(session, prompt, payload, n):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--prompt', type=Path, default=Path(__file__).with_name('AI_GEN_LABELING_PROMPT_v4.md'), help='Canonical v4 reference annotation prompt')
+    p.add_argument('--prompt', type=Path, default=Path(__file__).parent / "prompts" / "AI_GEN_LABELING_PROMPT_v1.md", help='Canonical v1 reference annotation prompt')
     p.add_argument('--split', choices=['train', 'eval'], default='train')
     p.add_argument('--include-suspect', action='store_true')
     p.add_argument('--splits-dir', type=Path)
