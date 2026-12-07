@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""Deterministic, group-disjoint train/dev/eval split of audited CI logs.
+"""Deterministic, group-disjoint train/eval split of audited CI logs.
 
 Input: at most one selected job-log per (repo, runId), produced by 002.
-Only fixed, label-free identity and content fingerprints are used to split.
+Only fixed, label-free identities and exact raw/normalized hashes are used to split.
 Do not use the fingerprinting rules as diagnostic preprocessing rules.
 Standard library only. Outputs are frozen in a new directory (no overwrite).
 """
 
 import argparse
 import hashlib
-import heapq
 import json
 import os
 import random
@@ -18,17 +17,11 @@ import shutil
 import sys
 import tempfile
 from collections import Counter, defaultdict
-from itertools import combinations
 from pathlib import Path
 
 SEED = 42
-TRAIN_PER_REPO = 100
-PARTS = ('train', 'dev', 'eval')
-SKETCH_SIZE = 512
-JACCARD_THRESHOLD = 0.80
-CONTAINMENT_THRESHOLD = 0.90
-MIN_SHARED = 32
-MAX_HASH = 1 << 64
+TRAIN_PERCENT = 75.0
+PARTS = ('train', 'eval')
 TIMESTAMP = re.compile(rb'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z[ \t]?')
 ANSI = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)')
 SHA = re.compile(r'[0-9a-fA-F]{40}')
@@ -126,16 +119,14 @@ def validate_row(row, root):
     return path
 
 
-def fingerprint(path, expected_sha, sketch_size):
-    """Raw SHA verification + normalized exact hash + bottom-k 3-line shingles.
+def fingerprint(path, expected_sha):
+    """Verify raw SHA-256 and calculate exact normalized SHA-256.
 
-    Normalization is fixed and only for leakage detection, not for the model.
-    No learned patterns, labels, or tokenization. Memory O(sketch_size + max line).
+    Fixed normalization for leakage detection only; no approximate similarity.
+    Memory O(max line length).
     """
     raw_sha = hashlib.sha256()
     normal_sha = hashlib.sha256()
-    heap, kept = [], set()
-    previous = []
     count = 0
     with path.open('rb') as f:
         for raw in f:
@@ -145,42 +136,11 @@ def fingerprint(path, expected_sha, sketch_size):
                 continue
             normal_sha.update(line + b'\n')
             count += 1
-            h = hashlib.blake2b(line, digest_size=16).digest()
-            previous.append(h)
-            if len(previous) < 3:
-                continue
-            value = int.from_bytes(hashlib.blake2b(b''.join(previous), digest_size=8).digest(), 'big')
-            previous.pop(0)
-            if value in kept:
-                continue
-            if len(heap) < sketch_size:
-                heapq.heappush(heap, -value)
-                kept.add(value)
-            elif value < -heap[0]:
-                kept.remove(-heapq.heapreplace(heap, -value))
-                kept.add(value)
     if raw_sha.hexdigest() != expected_sha.lower():
         raise ValueError(f'{path}: SHA-256 mismatch; rerun 002')
     if not count:
         raise ValueError(f'{path}: no nonblank normalized content')
-    # Common hash cutoff for comparable samples; full sets use the whole domain.
-    cutoff = -heap[0] if len(heap) == sketch_size else MAX_HASH
-    return normal_sha.hexdigest(), kept, cutoff
-
-
-def similarity(a, b):
-    _, sa, ca = a
-    _, sb, cb = b
-    cutoff = min(ca, cb)
-    shared = sa & sb
-    if len(shared) < MIN_SHARED:
-        return 0.0, 0.0, len(shared)
-    common = sum(x <= cutoff for x in shared)
-    na = len(sa) if ca <= cutoff else sum(x <= cutoff for x in sa)
-    nb = len(sb) if cb <= cutoff else sum(x <= cutoff for x in sb)
-    if common < MIN_SHARED or not min(na, nb):
-        return 0.0, 0.0, common
-    return common / (na + nb - common), common / min(na, nb), common
+    return normal_sha.hexdigest()
 
 
 def pull_request_keys(root, row, cache):
@@ -218,9 +178,9 @@ def pull_request_keys(root, row, cache):
     return cache[key]
 
 
-def build_groups(rows, root, sketch_size, progress=True):
+def build_groups(rows, root, progress=True):
     uf = UnionFind(rows)
-    owners, relations, fingerprints, pr_cache = {}, Counter(), {}, {}
+    owners, relations, pr_cache = {}, Counter(), {}
     pr_status = Counter()
     edges = []
 
@@ -250,42 +210,32 @@ def build_groups(rows, root, sketch_size, progress=True):
         pr_status[status] += 1
         for key in prs:
             register(sid, key)
-        fp = fingerprint(path, row['sha256'], sketch_size)
-        fingerprints[sid] = fp
-        register(sid, ('normalized_sha', fp[0]))
+        register(sid, ('normalized_sha', fingerprint(path, row['sha256'])))
         if progress and (i % 25 == 0 or i == len(rows)):
             print(f'Fingerprinted {i}/{len(rows)} logs', file=sys.stderr, flush=True)
 
-    # Compare one representative of each normalized digest, globally, not per repo.
-    reps = sorted({fp[0]: sid for sid, fp in fingerprints.items()}.values())
-    compared = 0
-    for a, b in combinations(reps, 2):
-        if uf.find(a) == uf.find(b):
-            continue  # already guaranteed to stay together
-        compared += 1
-        j, c, shared = similarity(fingerprints[a], fingerprints[b])
-        if j >= JACCARD_THRESHOLD or c >= CONTAINMENT_THRESHOLD:
-            link(a, b, 'near_duplicate', jaccard=round(j, 5), containment=round(c, 5), shared=shared)
     groups = defaultdict(list)
     for sid in sorted(rows):
         groups[uf.find(sid)].append(sid)
-    return dict(groups), edges, dict(relations), dict(pr_status), compared
+    return dict(groups), edges, dict(relations), dict(pr_status)
 
 
-def assign_groups(groups, rows, train_per_repo, seed):
+def assign_groups(groups, rows, train_percent, seed):
     """Largest groups first; minimize normalized per-repo target deviations.
 
-    Preserve 100 train/repo as a soft target; split remainder 50/50 dev/eval.
-    Ensure each split is globally nonempty if at least three groups exist.
+    Use train_percent of eligible samples per repository as a soft target,
+    rounded to the nearest integer (half up); assign the remainder to eval.
+    Ensure both splits are globally nonempty if at least two groups exist.
     """
-    if len(groups) < 3:
-        raise ValueError('Fewer than three independent components; cannot make train/dev/eval without leakage')
+    if not 0 < train_percent < 100:
+        raise ValueError('train_percent must be strictly between 0 and 100')
+    if len(groups) < 2:
+        raise ValueError('Fewer than two independent components; cannot make train/eval without leakage')
     totals = Counter(row['repo'] for row in rows.values())
     targets = {}
     for repo, total in sorted(totals.items()):
-        train = min(train_per_repo, max(1, total - 2))
-        remainder = total - train
-        targets[repo] = dict(train=train, dev=remainder // 2, eval=remainder - remainder // 2)
+        train = int(total * train_percent / 100 + 0.5)
+        targets[repo] = dict(train=train, eval=total - train)
     hist = {g: Counter(rows[sid]['repo'] for sid in members) for g, members in groups.items()}
     rng = random.Random(seed)
     order = sorted(groups)
@@ -357,17 +307,20 @@ def report_markdown(report):
            f"Muestras elegibles: **{report['eligible']}** · Componentes independientes detectados: **{report['groups']}**.",
            f"Manifiesto de origen: {report['sourceSamples']} muestras / {report['sourceRuns']} runs únicos.",
            'Un único job-log por (repo, runId); no se vuelve a seleccionar ningún representante en el split.',
-           '', '| Repositorio | Train (objetivo) | Dev (objetivo) | Eval (objetivo) |', '|---|---:|---:|---:|']
+           f"Objetivo por repositorio (muestras elegibles): TRAIN {report['trainPercentTarget']:g} % / EVAL {report['evalPercentTarget']:g} %.",
+           'Los objetivos se redondean al entero más próximo (empates hacia arriba). Los grupos son indivisibles, por lo que las proporciones reales pueden diferir.',
+           '', '| Repositorio | Train (objetivo) | Eval (objetivo) | Train real (%) | Eval real (%) |', '|---|---:|---:|---:|---:|']
     for repo, d in report['byRepository'].items():
-        out.append('| ' + repo + ' | ' + ' | '.join(f"{d[p]} ({d['target'][p]})" for p in PARTS) + ' |')
-    out += ['', '| Split | Muestras | Componentes |', '|---|---:|---:|']
+        out.append('| ' + repo + ' | ' + ' | '.join(f"{d[p]} ({d['target'][p]})" for p in PARTS)
+                   + ' | ' + ' | '.join(f"{d['actualPercent'][p]:.2f}" for p in PARTS) + ' |')
+    out += ['', '| Split | Muestras | Componentes | % real |', '|---|---:|---:|---:|']
     for p, d in report['splits'].items():
-        out.append(f"| {p} | {d['samples']} | {d['groups']} |")
+        out.append(f"| {p} | {d['samples']} | {d['groups']} | {d['actualPercent']:.2f} |")
     out += ['', '## Controles de leakage', '',
             '- Sin cruces de IDs, jobs, runs, commits, SHA-256 raw, grupos normalizados ni relaciones detectadas.',
-            '- Agrupación transitiva; comparación de contenido global entre repositorios.',
-            '- Near duplicates: bottom-k de shingles de 3 líneas normalizadas; Jaccard ≥ 0,80 o contención ≥ 0,90, mínimo 32 hashes compartidos bajo umbral común.',
-            '- Las huellas aproximadas no garantizan detectar todos los fallos semánticamente equivalentes.',
+            '- Agrupación transitiva; igualdad de hashes exactos global entre repositorios.',
+            '- Sin comparación de similitud textual aproximada. El hash normalizado elimina timestamps iniciales, ANSI, espacios en los extremos y líneas vacías.',
+            '- Logs casi idénticos o fallos causalmente equivalentes pueden quedar en splits distintos si no comparten ninguna relación conservada.',
             '', '| Tipo de relación | Enlaces detectados |', '|---|---:|']
     out += [f'| {k} | {v} |' for k, v in sorted(report['relations'].items())]
     out += ['', '### Cobertura de asociaciones PR', '', '| Estado | Muestras |', '|---|---:|']
@@ -375,13 +328,12 @@ def report_markdown(report):
     out += ['', '## Incidencias y limitaciones', '',
             f"Exclusiones por estado: `{compact(report['excludedByStatus'])}`.",
             f"Mayor componente: {report['largestGroup']} muestras.",
-            f"Pares aproximados comparados (fuera de componentes ya unidos): {report['comparedPairs']}.",
             '- PR no asociado no significa PR inexistente. No se agrupa por rama, workflow o repositorio completo.',
             '- Split dentro de los mismos repositorios; no mide generalización a repositorios nuevos.',
             '- No estratifica por causa: las etiquetas no intervienen en el split.',
             '- Conserva posibles duplicados entre runs distintos dentro del mismo split; un log por run no garantiza independencia causal.',
             '- No usar eval para diseñar patrones, prompt, hiperparámetros ni selección del modelo.',
-            '- Dev se usa para seleccionar configuraciones, no para descubrir patrones si estos deben proceder exclusivamente de train.',
+            '- Para seleccionar configuraciones, usar solo TRAIN (por ejemplo, validación cruzada por grupos). EVAL queda reservado para la evaluación final.',
             '- Manifiestos congelados: no regenerar el split tras observar resultados.', '']
     out += ['## Advertencias', ''] + ([f'- {w}' for w in report['warnings']] or ['- Ninguna advertencia de cobertura.'])
     return '\n'.join(out) + '\n'
@@ -398,12 +350,15 @@ def main(argv=None):
     parser.add_argument('--manifest', type=Path, help='Default: $DATASETS_DIR/raw_gh_logs/audit/manifest.jsonl')
     parser.add_argument('--teacher-metadata', type=Path, help='Default: teacher-metadata.jsonl beside input manifest')
     parser.add_argument('--output-dir', type=Path, help='Default: audit/splits (must not exist)')
-    parser.add_argument('--train-per-repo', type=int, default=TRAIN_PER_REPO)
+    parser.add_argument('--train-percent', type=float, default=TRAIN_PERCENT,
+                        help='Target percentage of eligible samples per repository in TRAIN (default: 75); remainder EVAL')
     parser.add_argument('--seed', type=int, default=SEED)
     parser.add_argument('--include-suspect', action='store_true', help='Include suspect rows only if identities and raw hash are verifiable')
     args = parser.parse_args(argv)
-    if not args.datasets_dir or args.train_per_repo < 1:
-        parser.error('DATASETS_DIR/--datasets-dir and positive --train-per-repo are required')
+    if not args.datasets_dir:
+        parser.error('DATASETS_DIR/--datasets-dir is required')
+    if not 0 < args.train_percent < 100:
+        parser.error('--train-percent must be strictly between 0 and 100')
     root = Path(args.datasets_dir).expanduser().resolve()
     audit = root / 'raw_gh_logs' / 'audit'
     manifest_path = (args.manifest or audit / 'manifest.jsonl').expanduser().resolve()
@@ -432,8 +387,8 @@ def main(argv=None):
         eligible_status = {'valid', 'suspect'} if args.include_suspect else {'valid'}
         rows = {sid: row for sid, row in all_rows.items() if row['validationStatus'] in eligible_status}
         excluded = Counter(row['validationStatus'] for sid, row in all_rows.items() if sid not in rows)
-        groups, edges, relations, pr_status, compared = build_groups(rows, root, SKETCH_SIZE)
-        membership, targets, counts, assigned = assign_groups(groups, rows, args.train_per_repo, args.seed)
+        groups, edges, relations, pr_status = build_groups(rows, root)
+        membership, targets, counts, assigned = assign_groups(groups, rows, args.train_percent, args.seed)
         check_split(rows, membership, groups, edges)
         validate_run_selection(rows)
         if source_hashes != dict(manifest=sha_file(manifest_path), teacherMetadata=sha_file(teacher_path)):
@@ -442,22 +397,25 @@ def main(argv=None):
         by_repo = {}
         for repo, target in targets.items():
             d = {p: counts[p][repo] for p in PARTS}
-            by_repo[repo] = dict(d, target=target)
+            total = sum(d.values())
+            by_repo[repo] = dict(d, target=target,
+                                 actualPercent={p: round(100 * d[p] / total, 2) for p in PARTS})
             missing = [p for p in PARTS if d[p] == 0]
             if missing:
                 warnings.append(f'{repo}: no samples in {", ".join(missing)}; groups not broken to force coverage.')
         if any(pr_status.get(k, 0) for k in ('missing_run', 'unknown', 'no_association')):
             warnings.append('PR associations are incomplete; commits/runs and content checks still apply.')
-        report = dict(schemaVersion=2, seed=args.seed, trainPerRepoTarget=args.train_per_repo,
+        report = dict(schemaVersion=4, seed=args.seed, trainPercentTarget=args.train_percent,
+                      evalPercentTarget=100 - args.train_percent,
                       samplePolicy='one_job_per_repository_run', sourceSamples=len(all_rows),
                       sourceRuns=source_runs, eligibleRuns=len(rows),
                       sourceHashes=source_hashes, sourceManifest=str(manifest_path), sourceTeacherMetadata=str(teacher_path),
                       eligible=len(rows), excludedByStatus=dict(excluded), includeSuspect=args.include_suspect,
                       groups=len(groups), largestGroup=max(map(len, groups.values())),
-                      relations=relations, prCoverage=pr_status, comparedPairs=compared,
-                      fingerprint=dict(sketchSize=SKETCH_SIZE, shingleLines=3, jaccardThreshold=JACCARD_THRESHOLD,
-                                       containmentThreshold=CONTAINMENT_THRESHOLD, minShared=MIN_SHARED),
-                      splits={p: dict(samples=sum(v == p for v in membership.values()), groups=len(assigned[p])) for p in PARTS},
+                      relations=relations, prCoverage=pr_status,
+                      fingerprint=dict(algorithm="sha256", raw=True, normalized=True, approximateSimilarity=False),
+                      splits={p: dict(samples=sum(v == p for v in membership.values()), groups=len(assigned[p]),
+                                      actualPercent=round(100 * sum(v == p for v in membership.values()) / len(rows), 2)) for p in PARTS},
                       byRepository=by_repo, warnings=warnings, leakageChecksPassed=True)
         output.parent.mkdir(parents=True, exist_ok=True)
         temp = Path(tempfile.mkdtemp(prefix='.split-', dir=output.parent))
