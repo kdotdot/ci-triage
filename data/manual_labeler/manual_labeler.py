@@ -108,10 +108,10 @@ def atomic_save(path, record, replace=False):
 
 
 class Dataset:
-    def __init__(self, root, splits, split, output, seed=42, include_suspect=False):
-        self.root, self.output, self.split = root, output, split
-        manifest_path = splits / f'{split}_manifest.jsonl'
-        teacher_path = splits / f'{split}_teacher_metadata.jsonl'
+    def __init__(self, root, audit_dir, output, seed=42, include_suspect=False):
+        self.root, self.output = root, output
+        manifest_path = audit_dir / 'manifest.jsonl'
+        teacher_path = audit_dir / 'teacher-metadata.jsonl'
         rows = read_jsonl(manifest_path, 'id')
         teacher = read_jsonl(teacher_path, 'sampleId')
         if rows.keys() != teacher.keys():
@@ -120,7 +120,7 @@ class Dataset:
         for sid, row in rows.items():
             key = (row['repo'].lower(), row['runId'])
             if type(key[1]) is not int or key[1] < 1 or key in seen:
-                raise ValueError('El manifiesto no cumple un job-log por repo/run; regenerar 002 y splits.')
+                raise ValueError('El manifiesto no cumple un job-log por repo/run; regenerar 002.')
             seen.add(key)
             meta = teacher[sid].get('metadata')
             if not isinstance(meta, dict) or any(k not in meta or meta[k] != row.get(k) for k in ('repo','headSha','jobName','runAttempt','conclusion')):
@@ -144,7 +144,7 @@ class Dataset:
 
     def lines(self, sid):
         if sid not in self.rows:
-            raise ValueError('Muestra fuera del split activo.')
+            raise ValueError('Muestra fuera del manifiesto activo.')
         if self.cached_id != sid:
             self.cached_id, self.cached_lines = None, None
             self.cached_lines = read_log(self.root, self.rows[sid])
@@ -181,7 +181,7 @@ class Dataset:
     def open_original_log(self, sid):
         """Ask the OS to open the original .txt using its default application."""
         if sid not in self.rows:
-            raise ValueError('Muestra fuera del split activo.')
+            raise ValueError('Muestra fuera del manifiesto activo.')
         row = self.rows[sid]
         # Revalidate the original file, even if the viewer has cached its lines.
         read_log(self.root, row)
@@ -204,10 +204,8 @@ class Dataset:
         raw = path.read_bytes()
         if digest(raw) != row.get('sha256'):
             raise ValueError('SHA-256 del log no coincide con el manifiesto.')
-        # Match open(path, "r", encoding="utf-8") in preprocess.py's main,
-        # including its universal-newline handling and terminal newline.
-        with io.TextIOWrapper(io.BytesIO(raw), encoding='utf-8') as f:
-            log = f.read()
+        # Preserve physical LF line numbers (same as the verifier).
+        log = raw.decode('utf-8')
         try:
             from preprocess import preprocess_log, compression_metrics
             from transformers import AutoTokenizer
@@ -268,9 +266,9 @@ class Dataset:
 HTML = r'''<!doctype html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CI Triage · Manual labeling</title>
 <style>
-:root{color-scheme:light;--bg:#f4f6f9;--panel:#fff;--line:#dce2e9;--ink:#17243a;--muted:#627185;--accent:#245b88;--select:#e2eef9;--danger:#a12b32}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px system-ui,sans-serif}header{background:#17243a;color:white;padding:13px 20px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}header h1{font-size:18px;margin:0}header .right{margin-left:auto}#split{font-weight:700;color:#d7e8f8;border:1px solid #72869b;padding:4px 10px;border-radius:4px}progress{width:125px;accent-color:#7bb4e1}main{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(330px,1fr);gap:12px;padding:12px;min-height:calc(100vh - 60px)}.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;min-width:0;padding:14px}h2{font-size:15px;margin:0 0 10px}h3{font-size:13px;margin:14px 0 6px}.row{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.grow{flex:1;min-width:90px}label{font-size:12px;font-weight:650;display:block;margin:10px 0 5px}input,select,textarea,button{font:inherit;border:1px solid #c8d1dc;border-radius:5px;padding:7px 9px;background:white;color:var(--ink)}input,textarea,select{min-width:0;max-width:100%}button{cursor:pointer;font-weight:600}button:hover{background:#ecf2f8}button:disabled{opacity:.5;cursor:default}.primary{background:var(--accent);border-color:var(--accent);color:white}.primary:hover{background:#184668}.muted{color:var(--muted);font-size:12px}.error{color:var(--danger);font-weight:600}.success{color:#17643e;font-weight:600}#sampleInfo{padding:10px 0;overflow-wrap:anywhere}#scenario{font-size:12px;color:#40566c;background:#eef3f8;border:1px solid #d6e0ea;padding:9px;border-radius:5px;margin:8px 0}#viewer{height:clamp(300px,65vh,820px);overflow:auto;border:1px solid var(--line);margin:8px 0;border-radius:5px;background:#fbfcfe;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}.logline{display:flex;min-width:100%;width:max-content;border-bottom:1px solid #edf0f4}.logline .num{position:sticky;left:0;min-width:76px;text-align:right;font:inherit;color:#506680;background:#f0f3f7;border:0;border-radius:0;padding:4px 9px;align-self:stretch}.logline .txt{white-space:pre;padding:4px 9px;user-select:text}.logline.selected,.logline.selected .num{background:#dcebf9}.logline.hit{outline:2px solid #b38638;outline-offset:-2px}#evidence{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0}.chip{font:12px ui-monospace,monospace;background:var(--select);border:1px solid #c4d7e9;border-radius:5px;padding:4px 6px;display:flex;gap:4px;align-items:center}.chip button{font:inherit;padding:1px 3px;border:0;background:transparent}.wide{width:100%}textarea{resize:vertical;min-height:92px}details{border-top:1px solid var(--line);margin-top:13px;padding-top:10px}summary{cursor:pointer;font-weight:650}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow:auto;background:#f4f6f9;padding:10px;font:12px/1.5 ui-monospace,monospace}.smallinput{width:92px}#status{min-height:20px;margin-top:8px;overflow-wrap:anywhere}#sample{width:100%}#rootCount{float:right}#metadata{margin:8px 0}#guide{font-size:12px;line-height:1.55}.actions{margin-top:14px;display:flex;gap:8px}.actions button{flex:1}#empty{text-align:center;padding:35px;color:var(--muted)}@media(max-width:850px){main{grid-template-columns:1fr}#viewer{height:50vh}}
+:root{color-scheme:light;--bg:#f4f6f9;--panel:#fff;--line:#dce2e9;--ink:#17243a;--muted:#627185;--accent:#245b88;--select:#e2eef9;--danger:#a12b32}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px system-ui,sans-serif}header{background:#17243a;color:white;padding:13px 20px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}header h1{font-size:18px;margin:0}header .right{margin-left:auto}#datasetScope{font-weight:700;color:#d7e8f8;border:1px solid #72869b;padding:4px 10px;border-radius:4px}progress{width:125px;accent-color:#7bb4e1}main{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(330px,1fr);gap:12px;padding:12px;min-height:calc(100vh - 60px)}.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;min-width:0;padding:14px}h2{font-size:15px;margin:0 0 10px}h3{font-size:13px;margin:14px 0 6px}.row{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.grow{flex:1;min-width:90px}label{font-size:12px;font-weight:650;display:block;margin:10px 0 5px}input,select,textarea,button{font:inherit;border:1px solid #c8d1dc;border-radius:5px;padding:7px 9px;background:white;color:var(--ink)}input,textarea,select{min-width:0;max-width:100%}button{cursor:pointer;font-weight:600}button:hover{background:#ecf2f8}button:disabled{opacity:.5;cursor:default}.primary{background:var(--accent);border-color:var(--accent);color:white}.primary:hover{background:#184668}.muted{color:var(--muted);font-size:12px}.error{color:var(--danger);font-weight:600}.success{color:#17643e;font-weight:600}#sampleInfo{padding:10px 0;overflow-wrap:anywhere}#scenario{font-size:12px;color:#40566c;background:#eef3f8;border:1px solid #d6e0ea;padding:9px;border-radius:5px;margin:8px 0}#viewer{height:clamp(300px,65vh,820px);overflow:auto;border:1px solid var(--line);margin:8px 0;border-radius:5px;background:#fbfcfe;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}.logline{display:flex;min-width:100%;width:max-content;border-bottom:1px solid #edf0f4}.logline .num{position:sticky;left:0;min-width:76px;text-align:right;font:inherit;color:#506680;background:#f0f3f7;border:0;border-radius:0;padding:4px 9px;align-self:stretch}.logline .txt{white-space:pre;padding:4px 9px;user-select:text}.logline.selected,.logline.selected .num{background:#dcebf9}.logline.hit{outline:2px solid #b38638;outline-offset:-2px}#evidence{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0}.chip{font:12px ui-monospace,monospace;background:var(--select);border:1px solid #c4d7e9;border-radius:5px;padding:4px 6px;display:flex;gap:4px;align-items:center}.chip button{font:inherit;padding:1px 3px;border:0;background:transparent}.wide{width:100%}textarea{resize:vertical;min-height:92px}details{border-top:1px solid var(--line);margin-top:13px;padding-top:10px}summary{cursor:pointer;font-weight:650}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow:auto;background:#f4f6f9;padding:10px;font:12px/1.5 ui-monospace,monospace}.smallinput{width:92px}#status{min-height:20px;margin-top:8px;overflow-wrap:anywhere}#sample{width:100%}#rootCount{float:right}#metadata{margin:8px 0}#guide{font-size:12px;line-height:1.55}.actions{margin-top:14px;display:flex;gap:8px}.actions button{flex:1}#empty{text-align:center;padding:35px;color:var(--muted)}@media(max-width:850px){main{grid-template-columns:1fr}#viewer{height:50vh}}
 </style></head><body>
-<header><h1>CI Triage / Etiquetado manual</h1><span id="split"></span><span class="right" id="progressText"></span><progress id="progress" max="1" value="0"></progress></header>
+<header><h1>CI Triage / Etiquetado manual</h1><span id="datasetScope">DATASET COMPLETO</span><span class="right" id="progressText"></span><progress id="progress" max="1" value="0"></progress></header>
 <main><section class="panel"><h2>Muestra y log original</h2>
 <div class="row"><select id="repo" class="grow" aria-label="Repositorio"><option value="">Todos los repositorios</option></select><select id="filter" aria-label="Estado"><option value="pending">Pendientes</option><option value="done">Anotadas</option><option value="all">Todas</option></select></div>
 <label for="sample">Seleccionar muestra</label><select id="sample"></select>
@@ -287,7 +285,7 @@ HTML = r'''<!doctype html>
 <label>Evidence lines · <span id="evidenceCount">0/20</span></label><div id="evidence"></div><div class="row"><input id="manualLines" class="grow" placeholder="Ej. 15, 23, 45-48" aria-label="Añadir líneas"><button id="addLines">Añadir</button><button id="clearEvidence">Vaciar</button></div>
 <div class="actions"><button class="primary" id="save">Guardar</button><button class="primary" id="saveNext">Guardar y siguiente</button></div><div id="status" role="status" aria-live="polite"></div>
 <details open><summary>Metadatos del job y contexto</summary><div id="metadata"></div></details><details><summary>Historial retrospectivo y check annotations</summary><p class="muted">Para determinar cause; no usar resultados posteriores para justificar action. No confundir GitHub retries con previousAttempts de ci-triage.</p><pre id="retro"></pre></details>
-<details id="preprocessPanel"><summary>Salida del preprocesador</summary><p class="muted">Misma salida que preprocess.py. Ayuda para localizar evidencias; contrasta siempre los números y el contenido con el log original completo.</p><pre id="preprocessOutput"></pre></details>
+<details id="preprocessPanel"><summary>Salida del preprocesador</summary><p class="muted">Salida de preprocess.py para localizar evidencias. No uses estas muestras para ajustar el sistema antes de congelar la evaluación. Contrasta los números y el contenido con el log original.</p><pre id="preprocessOutput"></pre></details>
 <details><summary>Guía rápida (v3)</summary><div id="guide"><p><b>flaky:</b> inestabilidad demostrada del mecanismo de test, no cualquier fallo intermitente. <b>lint:</b> reglas de estilo/lint. <b>type:</b> violación estática del sistema de tipos. <b>test:</b> defecto funcional de producción o del test. <b>build:</b> dependencias, sintaxis, compilación no tipológica, configuración. <b>infra:</b> entorno externo. <b>unknown:</b> evidencia insuficiente o categoría no identificable.</p><p><b>retry:</b> solo flaky/infra cuando el reintento esté justificado por la evidencia al momento del fallo. <b>local-fix:</b> lint cuando la corrección local sea apropiada. <b>escalate:</b> por defecto ante incertidumbre. <b>needs-human:</b> intervención o autorización humana imprescindible demostrada.</p><p>Elige evidencia sustantiva, no solo el código de salida. Los índices son del log, no del código fuente. No inventes mecanismos causales. Si solo los metadatos sustentan la causa, puede usarse [].</p></div></details>
 </aside></main>
 <script>
@@ -335,7 +333,7 @@ $('openOriginal').onclick=()=>run(async()=>{if(!current)return;await api('open-l
 $('findPrev').onclick=()=>run(()=>search('prev'));$('findNext').onclick=()=>run(()=>search('next'));$('query').onkeydown=e=>{if(e.key==='Enter')$('findNext').click();};$('clearSearch').onclick=()=>run(async()=>{$('query').value='';hit=null;searchAnchor=null;queryUsed='';await showPage(pageStart);});
 $('cause').onchange=()=>{markDirty();updatePolicy();};$('action').onchange=markDirty;$('root').oninput=()=>{markDirty();$('rootCount').textContent=`${$('root').value.length}/500`;};$('addLines').onclick=()=>run(addLines);$('manualLines').onkeydown=e=>{if(e.key==='Enter')$('addLines').click();};$('clearEvidence').onclick=()=>{evidence.clear();markDirty();showEvidence();};$('save').onclick=()=>run(()=>save(false));$('saveNext').onclick=()=>run(()=>save(true));
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();if(!$('save').disabled)$('save').click();}});
-run(async()=>{const info=await api('init');samples=info.samples;$('split').textContent=info.split.toUpperCase();for(const repo of [...new Set(samples.map(s=>s.repo))].sort()){const o=node('option',repo);o.value=repo;$('repo').append(o);}renderList();const first=filtered()[0]||samples.find(s=>s.state==='done');if(first){if(first.state==='done'){$('filter').value='done';lastFilter='done';}await openSample(first.id,true);}else status('No hay muestras disponibles para anotación manual.');});
+run(async()=>{const info=await api('init');samples=info.samples;for(const repo of [...new Set(samples.map(s=>s.repo))].sort()){const o=node('option',repo);o.value=repo;$('repo').append(o);}renderList();const first=filtered()[0]||samples.find(s=>s.state==='done');if(first){if(first.state==='done'){$('filter').value='done';lastFilter='done';}await openSample(first.id,true);}else status('No hay muestras disponibles para anotación manual.');});
 </script></body></html>'''
 
 
@@ -390,7 +388,7 @@ def handler_factory(dataset, token):
                             raise ValueError('Invalid save request')
                         result = dataset.save(data['id'], data['annotation'], data['revision'])
                 elif route == 'init':
-                    result = {'split':dataset.split,'samples':dataset.listing()}
+                    result = {'samples':dataset.listing()}
                 elif route == 'sample':
                     result = dataset.sample(param('id'))
                 elif route == 'preprocess':
@@ -415,8 +413,7 @@ def handler_factory(dataset, token):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--datasets-dir', type=Path, default=os.environ.get('DATASETS_DIR'))
-    p.add_argument('--splits-dir', type=Path, help='Default: $DATASETS_DIR/raw_gh_logs/audit/splits')
-    p.add_argument('--split', choices=('train','dev','eval'), default='train')
+    p.add_argument('--audit-dir', type=Path, help='Default: $DATASETS_DIR/raw_gh_logs/audit')
     p.add_argument('--output-dir', type=Path, help='Default: $DATASETS_DIR/raw_gh_logs/annotations')
     p.add_argument('--seed', type=int, default=42)
     p.add_argument('--include-suspect', action='store_true')
@@ -429,17 +426,15 @@ def main(argv=None):
         root = Path(args.datasets_dir).expanduser().resolve()
         raw = (root/'raw_gh_logs').resolve()
         reserved = raw/'annotations'
-        splits = (args.splits_dir or raw/'audit'/'splits').expanduser().resolve()
+        audit_dir = (args.audit_dir or raw/'audit').expanduser().resolve()
         output = (args.output_dir or reserved).expanduser().resolve()
         if output.is_relative_to(raw) and not output.is_relative_to(reserved):
             raise ValueError('Inside raw_gh_logs, output must be under annotations/')
-        dataset = Dataset(root,splits,args.split,output,args.seed,args.include_suspect)
+        dataset = Dataset(root,audit_dir,output,args.seed,args.include_suspect)
         token = secrets.token_urlsafe(24)
         with HTTPServer(('127.0.0.1',args.port),handler_factory(dataset,token)) as server:
             url = f'http://127.0.0.1:{server.server_port}/{token}/'
-            print(f'Split: {args.split} | {len(dataset.ids)} muestras | salida: {output}\n{url}\nCtrl+C para cerrar.',flush=True)
-            if args.split == 'eval':
-                print('EVAL: no utilizar estos logs para desarrollar patrones, prompts o modelos.',flush=True)
+            print(f'Dataset completo | {len(dataset.ids)} muestras | salida: {output}\n{url}\nCtrl+C para cerrar.',flush=True)
             if not args.no_browser:
                 webbrowser.open(url)
             server.serve_forever()

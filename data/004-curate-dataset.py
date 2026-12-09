@@ -1,0 +1,1 @@
+# TODO: Cargar archivos usando train_manifest y eval_manifest. Guardar en la carpeta de datos procesados.

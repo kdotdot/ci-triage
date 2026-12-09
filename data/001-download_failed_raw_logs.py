@@ -6,7 +6,7 @@ import json
 import os
 import re
 import sys
-from collections import deque
+from collections import Counter, deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -17,6 +17,76 @@ from urllib3.util.retry import Retry
 
 API = 'https://api.github.com'
 FAILURE_CONCLUSIONS = {'failure', 'timed_out'}
+# Match names, not arbitrary log content. Underscores and hyphens are separators.
+LINT_NAMES = re.compile(
+    r'(?<![A-Za-z0-9])(?:lint(?:ing|er)?|format(?:ting|ter)?|fmt|prettier|eslint|oxlint|biome|ruff|clippy|flake8|black|checkstyle)(?![A-Za-z0-9])', re.I)
+TEST_NAMES = re.compile(
+    r'(?<![A-Za-z0-9])(?:tests?|testing|e2e|end[-_ ]to[-_ ]end|playwright|vitest|jest|cypress|pytest|unittest|specs?)(?![A-Za-z0-9])', re.I)
+FULL_SHA = re.compile(r'[0-9a-fA-F]{40}')
+
+
+def failed_steps(job):
+    return [step for step in (job.get('steps') or [])
+            if step.get('conclusion') in FAILURE_CONCLUSIONS]
+
+
+def lint_candidate(job):
+    """A failed lint/format job or explicitly failed lint/format step."""
+    return bool(LINT_NAMES.search(job.get('name') or '') or any(
+        LINT_NAMES.search(step.get('name') or '') for step in failed_steps(job)))
+
+
+def flaky_candidate(number, job, attempts, listed):
+    """Find a test-related failure followed by a successful matching rerun.
+
+    This is an acquisition heuristic, never a ground-truth flaky label.
+    Require explicit equal job SHAs, unique job names, and a previously
+    failed test-related step that actually succeeds in the later attempt.
+    """
+    name, sha = job.get('name'), job.get('head_sha')
+    if not name or not isinstance(sha, str) or not FULL_SHA.fullmatch(sha):
+        return False
+    run_sha = listed.get('head_sha')
+    if run_sha and str(run_sha).lower() != sha.lower():
+        return False
+    run_id = listed['id']
+    if job.get('run_id', run_id) != run_id or job.get('run_attempt', number) != number:
+        return False
+    # Exclude setup/cleanup failures unless the step itself is test-related.
+    # For a test-named job, a generically named step (e.g. "Run checks")
+    # is not sufficient: we cannot tell whether it actually executed tests.
+    bad = [step for step in failed_steps(job)
+           if TEST_NAMES.search(step.get('name') or '')]
+    if not bad:
+        return False
+    current = next((jobs for n, _, _, jobs in attempts if n == number), [])
+    if sum(j.get('name') == name for j in current) != 1:
+        return False
+    for n, _, _, jobs in attempts:
+        if n <= number:
+            continue
+        matches = [j for j in jobs if j.get('name') == name]
+        if len(matches) != 1:
+            continue
+        later = matches[0]
+        later_sha = later.get('head_sha')
+        if (not isinstance(later_sha, str) or later_sha.lower() != sha.lower()
+                or later.get('run_id', run_id) != run_id
+                or later.get('run_attempt', n) != n
+                or later.get('status') != 'completed'
+                or later.get('conclusion') != 'success'):
+            continue
+        steps = later.get('steps') or []
+        # Require at least one uniquely identified failed test step to pass.
+        for step in bad:
+            step_name = step.get('name')
+            if sum(x.get('name') == step_name for x in (job.get('steps') or [])) != 1:
+                continue
+            matching = [x for x in steps if x.get('name') == step_name]
+            if len(matching) == 1 and matching[0].get('status') == 'completed' and matching[0].get('conclusion') == 'success' and matching[0].get('started_at'):
+                return True
+    return False
+
 
 
 def atomic_write(path, data):
@@ -144,12 +214,33 @@ def temporal_windows(days, windows, until=None):
     return ordered
 
 
-def iter_window_logs(repo, destination, session, created, max_per_run):
+def iter_window_logs(repo, destination, session, created, max_per_run, lint=False, flaky=False, workflow_id=None):
     """Yield each new log, retaining the full metadata for its workflow run."""
     base = f'{API}/repos/{repo}/actions'
+    runs_url = (f'{base}/workflows/{quote(str(workflow_id), safe="")}/runs'
+                if workflow_id is not None else f'{base}/runs')
+    stats = Counter()
+    step_names = Counter()
+
+    def progress(prefix):
+        print(f'{prefix} {created} | runs: {stats["runs"]} | '
+              f'consultados: {stats["inspected"]} | jobs fallidos: {stats["failed"]} | '
+              f'candidatos: {stats["candidates"]} | existentes: {stats["existing"]} | '
+              f'bloqueados por cupo: {stats["capped"]} | no disponibles: {stats["unavailable"]} | '
+              f'runs cambiados: {stats["changed"]} | nuevos: {stats["downloaded"]}',
+              file=sys.stderr, flush=True)
+
+    progress('Buscando:')
     # Include successful runs: earlier attempts may have failed.
-    for listed in paginate(session, f'{base}/runs', 'workflow_runs',
+    for listed in paginate(session, runs_url, 'workflow_runs',
                            status='completed', created=created):
+        stats['runs'] += 1
+        if stats['runs'] % 25 == 0:
+            progress('Progreso:')
+        # A later GitHub attempt is necessary for the flaky acquisition filter.
+        if flaky and not lint and listed['run_attempt'] < 2:
+            continue
+        stats['inspected'] += 1
         run_id = listed['id']
         directory = destination / 'runs' / str(run_id)
         # Fetch all job pages before selecting logs, including subsequent attempts.
@@ -160,6 +251,13 @@ def iter_window_logs(repo, destination, session, created, max_per_run):
             jobs = [job for page in job_pages for job in page['jobs']]
             attempts.append((number, url, job_pages, jobs))
         failed = [(number, job) for number, _, _, jobs in attempts for job in jobs if job['conclusion'] in FAILURE_CONCLUSIONS]
+        stats['failed'] += len(failed)
+        for _, job in failed:
+            steps = failed_steps(job)
+            if steps:
+                step_names.update(step.get('name') or '(sin nombre)' for step in steps)
+            else:
+                step_names['(sin step fallido registrado)'] += 1
         if not failed:
             continue
         # Count existing eligible logs (including legacy files) towards the cap.
@@ -169,10 +267,28 @@ def iter_window_logs(repo, destination, session, created, max_per_run):
             or (destination / f"{run_id}_{number}_{job['id']}.txt").exists()
             for number, job in failed
         )
+        # Apply the filters only after counting ALL existing failed logs.
+        # If both flags are supplied, select the union of both candidate sets.
+        candidate_modes = {}
+        if lint or flaky:
+            for number, job in failed:
+                modes = []
+                if lint and lint_candidate(job):
+                    modes.append('lint')
+                if flaky and flaky_candidate(number, job, attempts, listed):
+                    modes.append('flaky')
+                if modes:
+                    candidate_modes[(number, job['id'])] = modes
+            failed = [(number, job) for number, job in failed
+                      if (number, job['id']) in candidate_modes]
+            if not failed:
+                continue
+        stats['candidates'] += len(failed)
         save_json(directory / 'run.listed.json', listed)
         run = get_json(session, f'{base}/runs/{run_id}', directory / 'run.json')
         # A rerun may have started while we were enumerating; don't claim a complete snapshot.
         if run['run_attempt'] != listed['run_attempt'] or run['status'] != 'completed':
+            stats['changed'] += 1
             print(f'Run {run_id} cambió durante la adquisición; se omite.', file=sys.stderr)
             continue
         for number, url, job_pages, jobs in attempts:
@@ -188,7 +304,10 @@ def iter_window_logs(repo, destination, session, created, max_per_run):
             path = job_dir / 'log.txt'
             legacy = destination / f'{run_id}_{number}_{job_id}.txt'
             existing = path.exists() or legacy.exists()
+            if existing:
+                stats['existing'] += 1
             if existing_count >= max_per_run and not existing:
+                stats['capped'] += 1
                 continue
             save_json(job_dir / 'job.json', job)
             if not (job_dir / 'annotations.json').exists():
@@ -200,20 +319,33 @@ def iter_window_logs(repo, destination, session, created, max_per_run):
                 print(f'Log anterior reutilizado: {job_id}')
                 continue
             if not download_log(session, f'{base}/jobs/{job_id}/logs', path):
+                stats['unavailable'] += 1
                 print(f'Log no disponible: {job_id}', file=sys.stderr)
                 continue
             existing_count += 1
+            if lint or flaky:
+                # Preserve sampling provenance separately from GitHub metadata.
+                save_json(job_dir / 'acquisition.json', {
+                    'candidateFilters': candidate_modes[(number, job_id)],
+                    'labelVerified': False,
+                })
+            stats['downloaded'] += 1
             yield job
+    progress('Resumen del intervalo:')
+    if step_names:
+        print('Steps fallidos más frecuentes (máximo 10):', file=sys.stderr)
+        for name, count in step_names.most_common(10):
+            print(f'  {count}: {name}', file=sys.stderr, flush=True)
 
 
 def download_logs(repo, n, destination, session, days=90, windows=6,
-                  max_per_run=2, until=None):
+                  max_per_run=2, until=None, lint=False, flaky=False, workflow_id=None):
     """Round-robin across time strata; n still means NEW logs."""
     destination.mkdir(parents=True, exist_ok=True)
     if n <= 0 or max_per_run <= 0:
         raise ValueError('n and max_per_run must be positive')
     ranges = temporal_windows(days, windows, until)
-    active = deque((created, iter_window_logs(repo, destination, session, created, max_per_run))
+    active = deque((created, iter_window_logs(repo, destination, session, created, max_per_run, lint=lint, flaky=flaky, workflow_id=workflow_id))
                    for created in ranges)
     counts = dict.fromkeys(ranges, 0)
     downloaded = 0
@@ -249,7 +381,12 @@ def main():
     parser.add_argument('--windows', type=int, default=6, help='Número de intervalos temporales (por defecto: 6)')
     parser.add_argument('--max-per-run', type=int, default=2, help='Máximo de logs seleccionados por run, contando los existentes (por defecto: 2)')
     parser.add_argument('--until', help='Último día del periodo, inclusive, en UTC (YYYY-MM-DD; por defecto: ahora)')
+    parser.add_argument('--lint', action='store_true', help='Buscar candidatos: jobs o steps fallidos de lint/formato')
+    parser.add_argument('--flaky', action='store_true', help='Buscar candidatos: step de tests fallido que pasa en un reintento posterior del mismo job y SHA')
+    parser.add_argument('--workflow', help='ID numérico o nombre de archivo del workflow, p. ej. ci.yml')
     args = parser.parse_args()
+    if args.workflow is not None and not re.fullmatch(r'(?:[1-9]\d*|[A-Za-z0-9_.-]+\.ya?ml)', args.workflow):
+        parser.error('--workflow debe ser un ID numérico o un nombre de archivo .yml/.yaml')
     if not 1 <= args.windows <= args.days:
         parser.error('Se requiere 1 <= --windows <= --days')
     if args.max_per_run <= 0:
@@ -275,7 +412,8 @@ def main():
             session.mount('https://', HTTPAdapter(max_retries=Retry(total=3, backoff_factor=1, status_forcelist=(500, 502, 503, 504), allowed_methods={'GET'})))
             count = download_logs(args.repo, args.n, destination, session,
                                   days=args.days, windows=args.windows,
-                                  max_per_run=args.max_per_run, until=args.until)
+                                  max_per_run=args.max_per_run, until=args.until,
+                                  lint=args.lint, flaky=args.flaky, workflow_id=args.workflow)
     except (requests.RequestException, OSError, ValueError, KeyError) as exc:
         # Avoid printing signed download URLs or credentials.
         response = getattr(exc, 'response', None)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only, offline audit of raw GitHub Actions logs. Python >= 3.9."""
+"""Offline audit of raw GitHub Actions logs (before annotation and partitioning). Python >= 3.9."""
 import argparse
 import hashlib
 import json
@@ -152,7 +152,7 @@ def discover(root):
     """
     for owner in sorted(root.iterdir()):
         # Reserved for generated reports; never treat it as a repository owner.
-        if owner.name == 'audit' or not owner.is_dir() or owner.is_symlink():
+        if owner.name in ('audit', 'annotations') or not owner.is_dir() or owner.is_symlink():
             continue
         for repo_dir in sorted(owner.iterdir()):
             if not repo_dir.is_dir() or repo_dir.is_symlink():
@@ -853,7 +853,7 @@ def markdown(report):
             f"- Grupos de jobs relacionados por run: {len(report['relatedRunGroups'])}.",
             f"- Grupos de jobs del mismo intento (posibles jobs matriciales): {len(report['relatedSameAttemptGroups'])}.",
             f"- Grupos de jobs relacionados por commit y repositorio: {len(report['relatedCommitGroups'])}.",
-            '', 'Los miembros de cada grupo de muestras seleccionadas están en `dataset-audit.json`. No se elimina ningún archivo original.', '',
+            '', 'Los miembros de cada grupo de muestras seleccionadas están en `dataset-audit.json`. No se elimina ningún archivo original. El manifiesto global es la entrada del etiquetado y la verificación; la partición se realiza después de anotar y curar.', '',
             '## Metadatos', '', '| Recurso | Disponible | Ausente | Inválido | Inconsistente |','|---|---:|---:|---:|---:|']
     for k,v in report['metadataAvailability'].items():
         out.append(f"| {k} | {v.get('available',0)} | {v.get('missing',0)} | {v.get('invalid',0)} | {v.get('inconsistent',0)} |")
@@ -911,8 +911,6 @@ def main(argv=None):
         report = make_report(rows)
         report['runSelection'] = selection
         report['limitations'].append('One representative per repository/run; distinct runs may still share a commit or failure. Selection changes the sampling distribution, not the original files.')
-        if (output / 'splits').exists():
-            print('AVISO: existen splits previos; no se modifican. Genera una nueva versión de split antes de usar este manifiesto.', file=sys.stderr)
         output.mkdir(parents=True, exist_ok=True)
         write_atomic(output/'manifest.jsonl', ''.join(json.dumps(r, ensure_ascii=False, sort_keys=True)+'\n' for r in rows))
         write_atomic(output/'teacher-metadata.jsonl', ''.join(json.dumps(teacher_metadata(r), ensure_ascii=False, sort_keys=True)+'\n' for r in rows))
