@@ -189,7 +189,7 @@ class Dataset:
             record, _, blocked = self.existing(sid)
             if record is None:
                 continue
-            result.append(dict(id=sid, repo=row['repo'], job=row.get('jobName'), lines=row['lines'],
+            result.append(dict(id=sid, repo=row['repo'], runId=str(row['runId']), job=row.get('jobName'), lines=row['lines'],
                                state=record['reviewStatus'], validation=row['validationStatus'],
                                model=record['modelName'], locked=blocked))
         return result
@@ -312,6 +312,9 @@ HTML = r'''<!doctype html>
 <header><h1>CI Triage / Verificación de etiquetas</h1><span id="datasetScope">DATASET COMPLETO</span><span class="right" id="progressText"></span><progress id="progress" max="1" value="0"></progress></header>
 <main><section class="panel"><h2>Muestra y log original</h2>
 <div class="row"><select id="repo" class="grow" aria-label="Repositorio"><option value="">Todos los repositorios</option></select><select id="filter" aria-label="Estado"><option value="unreviewed">Pendientes</option><option value="verified">Verificadas</option><option value="corrected">Corregidas</option><option value="rejected">Rechazadas</option><option value="all">Todas</option></select></div>
+<label for="runQuery">Buscar muestra por Run ID</label>
+<div class="row"><input id="runQuery" class="grow" type="text" inputmode="numeric" placeholder="Ej. 46861275204" aria-label="Run ID"><button id="findRun">Buscar muestra</button><button id="clearRun">Limpiar</button></div>
+<div id="runStatus" class="muted" role="status" aria-live="polite"></div>
 <label for="sample">Seleccionar muestra</label><select id="sample"></select>
 <div class="row" style="margin-top:7px"><button id="prevSample">← Anterior</button><button id="nextSample">Siguiente →</button><span id="sampleIndex" class="muted"></span></div>
 <div id="sampleInfo" class="muted"></div>
@@ -333,7 +336,7 @@ HTML = r'''<!doctype html>
 'use strict';
 const $=id=>document.getElementById(id); const token=location.pathname.split('/')[1];
 let samples=[], current=null, evidence=new Set(), pageStart=1, pageEnd=0, hit=null, dirty=false, busy=false, queryUsed='', searchAnchor=null, lastFilter='unreviewed', lastRepo='';
-let preprocessingSample=null;
+let preprocessingSample=null, activeRun='';
 function resetPreprocessing(){preprocessingSample=null;$('preprocessPanel').open=false;$('preprocessOutput').textContent='';}
 $('preprocessPanel').ontoggle=async()=>{
     const sample=current;
@@ -352,10 +355,10 @@ function status(s,kind='muted'){$('status').textContent=s;$('status').className=
 async function api(route,params={},body){const u='/'+token+'/api/'+route+'?'+new URLSearchParams(params);const res=await fetch(u,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});const obj=await res.json();if(!res.ok)throw Error(obj.error||'Error del servidor');return obj;}
 async function run(fn){if(busy)return;busy=true;updateButtons();try{await fn();}catch(e){status(e.message,'error');}finally{busy=false;updateButtons();}}
 function node(tag,text){const el=document.createElement(tag);if(text!==undefined)el.textContent=text;return el;}
-function filtered(){return samples.filter(s=>(!$('repo').value||s.repo===$('repo').value)&&($('filter').value==='all'||s.state===$('filter').value));}
+function filtered(){return samples.filter(s=>(!activeRun||s.runId===activeRun)&&(!$('repo').value||s.repo===$('repo').value)&&($('filter').value==='all'||s.state===$('filter').value));}
 const stateNames={unreviewed:'Pendiente',verified:'Verificada',corrected:'Corregida',rejected:'Rechazada'};
 function renderList(){const list=filtered();$('sample').replaceChildren();if(!list.length){const o=node('option','No hay muestras en este filtro');o.value='';$('sample').append(o);}for(const s of list){const o=node('option',`${stateNames[s.state]} · ${s.repo} · ${s.job||''} · ${s.id.split(':').slice(1).join(':')}`);o.value=s.id;$('sample').append(o);}if(current&&list.some(s=>s.id===current.id))$('sample').value=current.id;else $('sample').selectedIndex=-1;const verified=samples.filter(s=>s.state==='verified').length,corrected=samples.filter(s=>s.state==='corrected').length,rejected=samples.filter(s=>s.state==='rejected').length;$('progress').max=Math.max(1,samples.length);$('progress').value=verified+corrected+rejected;$('progressText').textContent=`${verified+corrected}/${samples.length} aceptadas · ${verified} verificadas · ${corrected} corregidas · ${rejected} rechazadas`;updateButtons();}
-function updateButtons(){const list=filtered(), idx=current?list.findIndex(s=>s.id===current.id):-1;$('sampleIndex').textContent=idx>=0?`${idx+1}/${list.length}`:`${list.length} muestras`;for(const id of ['save','saveNext','reject','addLines','clearEvidence'])$(id).disabled=busy||!current||current.locked;$('restore').disabled=busy||!current||current.locked||!current.original;for(const id of ['cause','action','root','manualLines'])$(id).disabled=busy||!current||current.locked;for(const id of ['sample','repo','filter'])$(id).disabled=busy;$('prevSample').disabled=busy||idx<=0;$('nextSample').disabled=busy||!list.length||idx===list.length-1;for(const id of ['firstPage','prevPage','nextPage','lastPage','jump','findPrev','findNext','clearSearch','openOriginal'])$(id).disabled=busy||!current;}
+function updateButtons(){const list=filtered(), idx=current?list.findIndex(s=>s.id===current.id):-1;$('sampleIndex').textContent=idx>=0?`${idx+1}/${list.length}`:`${list.length} muestras`;for(const id of ['save','saveNext','reject','addLines','clearEvidence'])$(id).disabled=busy||!current||current.locked;$('restore').disabled=busy||!current||current.locked||!current.original;for(const id of ['cause','action','root','manualLines'])$(id).disabled=busy||!current||current.locked;for(const id of ['sample','repo','filter','runQuery','findRun','clearRun'])$(id).disabled=busy;$('prevSample').disabled=busy||idx<=0;$('nextSample').disabled=busy||!list.length||idx===list.length-1;for(const id of ['firstPage','prevPage','nextPage','lastPage','jump','findPrev','findNext','clearSearch','openOriginal'])$(id).disabled=busy||!current;}
 function guard(){return !dirty||confirm('Hay cambios sin guardar. ¿Descartarlos?');}
 function markDirty(){dirty=true;}
 function updatePolicy(){if(!current)return;const c=$('cause').value;for(const o of $('action').options){o.disabled=(o.value==='retry'&&!['flaky','infra'].includes(c))||(o.value==='local-fix'&&c!=='lint');}if($('action').selectedOptions[0]?.disabled)$('action').value='';$('causeHint').textContent=hints[c]||'';}
@@ -371,6 +374,37 @@ function annotationFromForm(){return {cause:$('cause').value,action:$('action').
 function restore(){if(!current?.original||current.locked)return;const a=current.original.annotation;$('cause').value=a.cause||'';$('action').value=a.action||'';$('root').value=a.rootCause||'';$('rootCount').textContent=`${$('root').value.length}/500`;evidence=new Set(Array.isArray(a.evidenceLines)?a.evidenceLines.filter(n=>Number.isSafeInteger(n)&&n>=1&&n<=current.total):[]);updatePolicy();markDirty();showEvidence();}
 async function save(next,reject=false){if(!current||current.locked)return;const annotation=annotationFromForm();if(!reject&&(!annotation.cause||!annotation.action))throw Error('Selecciona cause y action.');if(reject&&!confirm('¿Rechazar esta muestra? Se conserva la propuesta original y se descartan las modificaciones del formulario.'))return;const oldList=filtered(),index=oldList.findIndex(s=>s.id===current.id);const r=await api('save',{},{id:current.id,annotation,revision:current.revision,reject});current.record=r.record;current.original=r.original;current.revision=r.revision;dirty=false;samples.find(s=>s.id===current.id).state=r.record.reviewStatus;renderProvenance();if(reject){restore();dirty=false;}renderList();status('Revisión guardada: '+stateNames[r.record.reviewStatus],'success');if(next){const candidates=filtered().filter(s=>s.id!==current.id&&s.state==='unreviewed');const nextId=oldList.slice(index+1).find(s=>candidates.some(c=>c.id===s.id))?.id||candidates[0]?.id;if(nextId)await openSample(nextId,true);else status('Revisión guardada. No quedan muestras pendientes en este filtro.','success');}}
 async function refilter(){if(!guard()){$('filter').value=lastFilter;$('repo').value=lastRepo;renderList();return;}lastFilter=$('filter').value;lastRepo=$('repo').value;const list=filtered();renderList();if(list.length)await openSample(list[0].id,true);else {current=null;resetPreprocessing();dirty=false;evidence.clear();$('viewer').replaceChildren(node('p','No hay muestras en este filtro.'));for(const id of ['sampleInfo','scenario','pageInfo','retro','causeHint','original','provenance'])$(id).textContent='';$('metadata').replaceChildren();for(const id of ['cause','action','root','manualLines','lineNumber'])$(id).value='';$('rootCount').textContent='0/500';showEvidence();status('No hay muestras en este filtro.');}}
+async function findRun(){
+    const q=$('runQuery').value.trim();
+    const message=$('runStatus');
+    if(!/^\d+$/.test(q)){
+        message.textContent='Introduce un Run ID numérico completo.';
+        return;
+    }
+    const matches=samples.filter(s=>s.runId===q);
+    if(!matches.length){
+        message.textContent='No hay anotaciones de IA disponibles para ese Run ID. Se mantiene la selección actual.';
+        return;
+    }
+    if(!guard())return;
+    // Search all reviewable samples, including those outside the current filters.
+    activeRun=q;
+    $('repo').value=lastRepo='';
+    $('filter').value=lastFilter='all';
+    message.textContent=`${matches.length} coincidencia(s) para Run ID ${q}.`;
+    renderList();
+    await openSample(matches[0].id,true);
+}
+function clearRun(){
+    activeRun='';
+    $('runQuery').value='';
+    $('runStatus').textContent='';
+    // Clearing the search never discards edits or changes the open sample.
+    renderList();
+}
+$('findRun').onclick=()=>run(findRun);
+$('runQuery').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('findRun').click();}};
+$('clearRun').onclick=()=>run(clearRun);
 $('sample').onchange=()=>run(()=>openSample($('sample').value));$('repo').onchange=()=>run(refilter);$('filter').onchange=()=>run(refilter);
 $('prevSample').onclick=()=>run(()=>{const l=filtered(),i=l.findIndex(s=>s.id===current?.id);return openSample(l[i-1]?.id);});$('nextSample').onclick=()=>run(()=>{const l=filtered(),i=l.findIndex(s=>s.id===current?.id);return openSample(l[i+1]?.id);});
 $('firstPage').onclick=()=>run(()=>showPage(1));$('prevPage').onclick=()=>run(()=>showPage(Math.max(1,pageStart-200)));$('nextPage').onclick=()=>run(()=>showPage(Math.min(Math.floor((current.total-1)/200)*200+1,pageStart+200)));$('lastPage').onclick=()=>run(()=>go(current.total));$('jump').onclick=()=>run(()=>go(Number($('lineNumber').value)));$('lineNumber').onkeydown=e=>{if(e.key==='Enter')$('jump').click();};
