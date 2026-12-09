@@ -24,7 +24,7 @@ RQ extras (mias):
 
 Research Question
 RQ1	¿Qué proporción de los fallos de CI puede resolverse sin recurrir a un agente frontera?
-RQ2	¿En qué medida puede reducirse un log sin perder información diagnóstica y resolutiva?
+RQ2	¿En qué medida puede reducirse un log sin perder información diagnóstica (y resolutiva)?
 RQ3	¿Son suficientes las reglas deterministas para clasificar los fallos y seleccionar acciones económicamente eficientes?
 RQ4	¿Qué valor incremental aporta un modelo local frente a las reglas deterministas?
 RQ5	¿Qué valor incremental aporta el ajuste frente al mismo modelo con prompting?
@@ -59,6 +59,8 @@ Cuando no estén disponibles los metadatos necesarios para determinar si ya se h
 Tenemos que determinar experimentalmente cuál es el sistema de menor complejidad capaz de reducir el coste del triage de CI sin incumplir las restricciones operativas y de seguridad. No simplemente entrenar un modelo local para clasificar logs de CI. La complejidad debe estar justificada por el valor incremental que aporta.
 
 ### Diagnóstico: Identificar la causa de un fallo
+
+Problema de clasificacion
 
 #### Clasificador determinista
 
@@ -101,6 +103,8 @@ hay una ambigüedad: ¿cómo sabe el consumidor qué operación debe realizar cu
 ### Compresión de contexto: Extraer información relevante del log
 Informacion diagnostica vs informacion resolutiva. Un preprocesador que conserva únicamente la información diagnóstica puede resultar excelente para el clasificador local, pero insuficiente para el agente encargado de corregir el código. Tambien se podria categorizar el resto informacion como Contextual (Versión del compilador..), Redundante(Mensajes duplicados) o irrelevante (Progreso de una descarga exitosa).
 
+Dentro de los logs existe MUCHA informacion redundante e irrelevante. Dependiendo del objetivo se debera eliminar la informacion diagnostica y contextual o no. Pero podria existir una reduccion de tokens MUY significativa simplemente eliminando la informacion redundante o irrelevante.
+
 El pre-procesador debe reducir la cantidad de ruido (lineas que no aportan informacion) sin perder informacion diagnostica (y resolutiva) sobre la causa del problema. Es necesario que conserve la trazabilidad del log original.
 
 Dado que los logs pueden alcanzar varios MB y existen restricciones estrictas de memoria y latencia, se introduce un preprocesador para reducir el contexto de entrada. Esta decisión busca hacer viable la inferencia local sin recurrir a técnicas de procesamiento más complejas, como el procesamiento por fragmentos o la extracción incremental.
@@ -111,9 +115,44 @@ Preguntas asociadas:
 
 ## Problemas asociados
 ### Adquisición de datos
-Representatividad del dataset. No conocemos la distribucion real de pull request fallidos de la empresa. Factor limitante.
 
-La ausencia de información sobre la distribución real de fallos de la empresa constituye una limitación de la validez externa del estudio. Un sistema especialmente eficaz identificando errores de lint tendrá un valor económico reducido en una empresa donde apenas se produzcan dichos errores.
+#### Representatividad y adquisición dirigida
+
+No conocemos la distribución real de fallos de CI de la empresa. Esta ausencia limita la validez externa del estudio: un sistema eficaz detectando lint tendrá escaso valor económico si esa clase es infrecuente en producción. El objetivo no es construir un clasificador académico equilibrado, sino evaluar un sistema económicamente útil para una población cuya distribución se desconoce.
+
+Se descargan logs públicos de GitHub Actions y metadatos de jobs, workflows e intentos mediante la API. La adquisición general solicita hasta 200 logs por repositorio en 12 ventanas de 360 días en total; el auditor selecciona como máximo un job-log por repo/run. Se conservan el log original, su SHA-256 y su identidad, para asegurar trazabilidad y evitar que los runs con muchas variantes de un job dominen el conjunto.
+
+La primera adquisición reveló cuatro problemas: solo 8 muestras flaky, 24 lint (18 local-fix), 2 needs-human y numerosos fallos reiterados (conflictos de merge de PyTorch, incompatibilidades de versión de API de Azurite en Papra y otros errores recurrentes, incluido el caso de Blackrock anotado durante la exploración). Son observaciones de una fase inicial, no las cifras finales.
+
+Se amplió `001-download_failed_raw_logs.py` para buscar candidatos de lint y flaky. Excalidraw e Invoice Ninja se seleccionaron por sus comprobaciones explícitas de lint; Documenso y Actual Budget por sus pruebas E2E con Playwright. También se exploró [Runtipi](https://github.com/runtipi/runtipi), de TypeScript, sin muestras en el conjunto final. Se priorizó el recall de adquisición: el filtro lint admite nombres de workflows/jobs/steps explícitos y operaciones genéricas como build/check/validate; flaky busca un step de pruebas fallido que pasa en otro intento del mismo job y SHA. Son candidatos, no etiquetas. La baja frecuencia observada de candidatos lint motivó este sobremuestreo deliberado, pero no permite estimar su frecuencia en producción.
+
+#### Etiquetado y revisión
+
+Se etiqueta antes de dividir TRAIN/EVAL, sobre el log original numerado y la proyección diagnóstica de metadatos de 002. Así no se modifica la distribución de referencia después de crear las particiones. El límite `--max-input-bytes 1000000` del profesor remoto controla el tamaño del input (no el número de tokens ni exactamente el tamaño del log): las muestras omitidas por tamaño pueden anotarse manualmente, sin truncar el log para el profesor remoto. El etiquetador manual y el verificador conservan los mismos criterios de referencia y registran el estado de revisión. Se mantienen los campos de procedencia del profesor, cuando corresponde.
+
+La causa se distingue de la manifestación y de la acción. El historial posterior solo puede corroborar el diagnóstico; un éxito posterior no demuestra por sí solo flaky. Por ejemplo, el agotamiento de la cuota de GitHub es infra y puede justificar retry diferido hasta el restablecimiento de la cuota, no un reintento inmediato. No se autoriza retry de forma automática para fallos deterministas. Las etiquetas no autorizan la ejecución real de acciones.
+
+#### Curación (004)
+
+Objetivos: eliminar redundancia diagnóstica, conservar diversidad de mecanismos, mejorar la representación relativa de las clases minoritarias, reducir la sobrerrepresentación por repositorio y mantener los requisitos mínimos del enunciado. No se imponen cuotas por causa o repositorio ni se generan ejemplos sintéticos.
+
+La curación utiliza `rootCause` y las líneas originales referidas en `evidenceLines`, sin depender del preprocesador de inferencia. Se comparan muestras del mismo repositorio y causa con Jaccard sobre tokens normalizados; peso 0,50 para cada señal, umbral general 0,60. Si solo existe una señal compartida, se usa su similitud con umbral mínimo 0,85; sin señal común no hay relación. Se normalizan elementos variables no diagnósticos (timestamps, identificadores de petición, duración de cierre de acciones, etc.) y se descartan mensajes genéricos de terminación, incluido `exit N`. Complete-linkage evita fusionar por mera transitividad. La equivalencia obtenida es una hipótesis léxica, no una identidad semántica verificada.
+
+Se realizaron varias iteraciones de `--analyze-only`, revisión dirigida de discrepancias y análisis de sensibilidad antes de `--materialize`. En la auditoría definitiva, a umbral 0,60, los límites de 1, 2 y 3 muestras por familia permitían conservar 324, 386 y 419 muestras y hasta 111, 128 y 136 anotaciones humanas, respectivamente. Se eligió 2 como compromiso entre diversidad de manifestaciones y reducción de redundancia. La selección preserva representantes de todas las familias, maximiza la cobertura de acciones y después las anotaciones verificadas/corregidas; empates reproducibles con semilla 42. Si no se cumplen los mínimos se advierte, sin relajar el límite. De 631 muestras auditadas, 61 no anotadas se excluyeron y 184 se retiraron por límite de familia (32,3 % de las 570 anotadas).
+
+Se materializa un dataset independiente en `$DATASETS_DIR/failed_gh_ci`: únicamente logs seleccionados, anotaciones vigentes y metadatos necesarios, sin las propuestas originales del profesor ni las respuestas históricas completas de la API. Se preservan bytes, hashes, IDs y numeración original. Los archivos raw permanecen intactos. Se conservan las familias y similitudes entre muestras seleccionadas para el split. No se crean versiones históricas ni se sobrescribe un dataset materializado existente.
+
+#### Split (005)
+
+Se divide el dataset curado, sin descartar ni copiar nuevamente muestras, en TRAIN/EVAL 75/25 (semilla 42, sin DEV). Son restricciones duras la indivisibilidad de componentes conexos de identidad de job/run/commit, grupos existentes, igualdad de hashes raw/normalizado, familias diagnósticas y pares conservados que superan su umbral de curación (84 enlaces entre familias en el dataset final). Se reutiliza la similitud de curación; no se calcula otra similitud aproximada. No se conserva la agrupación por PR del split antiguo, porque las asociaciones PR no están disponibles en el manifiesto curado y se elimina la dependencia de raw.
+
+La asignación heurística minimiza desviaciones normalizadas respecto al objetivo con pesos: total 4, causa/acción 3, causa 2, acción 2, repositorio 1 y revisión humana 1; penalización por ausencia de categorías 1. Estas proporciones son objetivos blandos. No se rompen componentes para forzar cuotas. El resultado tiene 268 componentes y no hay cruces de relaciones detectadas. Se congelan los manifiestos para evitar cambios tras observar resultados de evaluación. La selección de configuraciones y patrones debe realizarse exclusivamente en TRAIN, por ejemplo mediante validación cruzada por grupos.
+
+El split admite `--protected-train-ids` para mantener en TRAIN las muestras ya utilizadas para ajustar componentes, junto con sus grupos. En la ejecución registrada no se suministró ese archivo: la exposición previa no se ha verificado automáticamente y debe comprobarse antes de considerar EVAL independiente del desarrollo. No se garantiza independencia causal, temporal ni entre repositorios; la agrupación compara similitudes solo dentro de repo/causa y entre muestras conservadas.
+
+La restricción del 3 % se mide sobre los fallos de referencia test/type/build. EVAL tiene 50, de los que 18 se han revisado manualmente: incluso con cero falsos retries, el límite unilateral al 95 % sería 5,82 % bajo independencia Bernoulli. La evaluación empírica es posible, pero no permite certificar una tasa poblacional menor al 3 %. Harían falta al menos 99 observaciones independientes sin errores para ese objetivo estadístico. No se modifica la proporción solo para imponer un requisito de confianza que el enunciado no exige.
+
+El dataset final, su distribución y los comandos de generación se describen en `data/DATASHEET.md`; las auditorías completas se conservan en el directorio materializado.
 
 ### Integración
 ### Evaluación
@@ -220,6 +259,11 @@ tres niveles de suficiencia:
 - Suficiencia tecnológica: el modelo local ofrece mejoras respecto a las reglas deterministas.
 - Suficiencia empresarial: las mejoras justifican los costes de implementación, mantenimiento, entrenamiento y operación.
 
+
+#### Reduccion de costes
+
+- Evitar 'escalate' innecesarios
+- Reduccion de contexto en los logs
 
 ## Hipotesis
 
@@ -655,6 +699,6 @@ Varios fallos independientes en un mismo job: Priorizar la causa cuya omisión s
 ## Pipeline y política de referencia v4
 
 - 001 conserva logs y metadatos de todos los intentos; 002 selecciona como máximo un job-log por repo/run y genera el manifiesto y la proyección diagnóstica `teacher-metadata.jsonl`.
-- 003 divide TRAIN/EVAL con objetivo 75/25 por repositorio (configurable); grupos indivisibles por identidad, commit, PR y hashes exactos raw/normalizado. No hay DEV ni similitud aproximada. La selección de configuraciones se realiza en TRAIN.
-- Los profesores local y OpenRouter reciben la misma proyección congelada de 002, con el log original numerado por LF (CRLF cuenta como una línea), `logCoverage` explícito y el mismo `AI_GEN_LABELING_PROMPT_v4.md`. El profesor local puede optar por extractos explícitos; el remoto omite logs excesivos, sin truncarlos. La auditoría de tokens usa la plantilla Qwen, no estima exactamente tokens de OpenRouter.
-- El etiquetador manual utiliza la misma taxonomía y elegibilidad. Los registros IA son unreviewed; los manuales verified. Las anotaciones anteriores se conservan: deben revisarse bajo v4 cuando corresponda, sin reasignar EVAL para ajustar la política.
+- 003 etiqueta el manifiesto global, 004 cura y materializa el dataset y 005 divide TRAIN/EVAL después del etiquetado y la curación. Véase «Adquisición de datos» para los criterios actuales de agrupamiento y estratificación. La selección de configuraciones se realiza en TRAIN.
+- Los profesores local y OpenRouter reciben la misma proyección congelada de 002, con el log original numerado por LF (CRLF cuenta como una línea), `logCoverage` explícito y un mismo prompt de referencia (política v4; comprobar el nombre y la versión efectivos en `promptVersion`). El profesor local puede optar por extractos explícitos; el remoto omite logs excesivos, sin truncarlos. La auditoría de tokens usa la plantilla Qwen, no estima exactamente tokens de OpenRouter.
+- El etiquetador manual utiliza la misma taxonomía y elegibilidad. Los registros IA son unreviewed; los manuales verified. Las anotaciones vigentes se conservan con su procedencia y estado; se revisan antes de materializar y dividir. No reasignar EVAL para ajustar la política.
