@@ -1,0 +1,16 @@
+[project]
+name = "ci-triage"
+version = "0.1.0"
+description = "Prueba tecnica 540"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "requests>=2.34.2",
+]
+
+[project.scripts]
+ci-triage = "ci_triage:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"

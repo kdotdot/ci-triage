@@ -1,6 +1,6 @@
 # Organización del repositorio
 
-`ci-triage`:  Núcleo del servicio. Código necesario en producción
+`src/ci-triage`:  Núcleo del servicio. Código necesario en producción
 `data`:  Adquisición, curación y documentación del dataset
 `client`:  Cliente TypeScript minimo
 `evaluation`:  Metodología experimental
@@ -22,6 +22,10 @@ ubuntu: sudo apt-get install gh
 fedora: sudo dnf install gh
 
 ``` gh auth login --hostname github.com --web ```
+
+Install uv:
+
+sudo dnf install uv
 
 Update .zshrc / .bashrc:
 ``` export GITHUB_TOKEN="$(gh auth token)"  ```

@@ -358,6 +358,8 @@ tres niveles de suficiencia:
 - Evitar 'escalate' innecesarios
 - Reduccion de contexto en los logs
 
+Eliminando la informacion redundante e irrelevante se reducen los costes y se evita reducir el signal to noise ratio dentro del contexto que procesan los modelos frontera
+
 
 ## Limitaciones
 

@@ -1,0 +1,16 @@
+[dataset]
+version = "1.0.0"
+url = "..."
+sha256 = "..."
+
+[models.base]
+repository = "..."
+revision = "..."
+filename = "..."
+sha256 = "..."
+
+[models.tuned]
+repository = "..."
+revision = "..."
+filename = "..."
+sha256 = "..."
