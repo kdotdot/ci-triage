@@ -24,3 +24,6 @@ MODELS_DIR = resolve_path(
     "MODELS_DIR",
     ARTIFACTS_DIR / "models",
 )
+
+CONFIGS_DIR = PROJECT_ROOT / "configs"
+ASSETS_CONFIG = CONFIGS_DIR / "assets.toml"
