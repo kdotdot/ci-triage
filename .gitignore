@@ -2,6 +2,12 @@
 dev/
 artifacts/*
 
+# TypeScript
+node_modules/
+client/dist/
+client/coverage/
+*.tsbuildinfo
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]

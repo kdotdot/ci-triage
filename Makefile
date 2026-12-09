@@ -4,7 +4,8 @@ CONFIG ?= rules
 PYTHON := uv run --no-sync python
 
 .PHONY: help setup deps data models serve test eval \
-        eval-dev check verify
+        eval-dev check verify deps-client build-client \
+		test-client check-client
 
 help:
 	@echo "make setup    Install dependencies and assets"
@@ -36,7 +37,8 @@ serve:
 
 test:
 	uv run --no-sync pytest
-	npm --prefix client test
+	$(MAKE) test-client
+
 
 eval: verify
 	$(PYTHON) -m evaluation.runner --split eval
@@ -46,4 +48,16 @@ eval-dev:
 
 check:
 	uv run --no-sync ruff check .
+	$(MAKE) check-client
+
+deps-client:
+	npm --prefix client ci
+
+build-client:
+	npm --prefix client run build
+
+test-client:
+	npm --prefix client test
+
+check-client:
 	npm --prefix client run typecheck

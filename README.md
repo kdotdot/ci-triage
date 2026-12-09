@@ -23,12 +23,14 @@ fedora: sudo dnf install gh
 
 ``` gh auth login --hostname github.com --web ```
 
-Install uv:
-
-sudo dnf install uv
-
 Update .zshrc / .bashrc:
 ``` export GITHUB_TOKEN="$(gh auth token)"  ```
+
+Install uv:
+sudo dnf install uv
+
+Install node26 y npm:
+sudo dnf install -y nodejs26 nodejs26-bin nodejs26-npm nodejs26-npm-bin
 
 Install rust & rtk:
 
