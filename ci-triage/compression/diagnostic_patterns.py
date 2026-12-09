@@ -80,7 +80,7 @@ DIAGNOSTIC_PATTERNS: tuple[Rule, ...] = (
     rule('cuda.sanitizer', 'cuda', .95, r'^\s*=========\s*(?:Invalid (?:__global__|__shared__|__local__)?\s*(?:read|write)|Race reported|Uninitialized|Program hit).*'),
     # Build orchestration and dependency acquisition
     rule('build.cmake', 'build', .90, r'^\s*CMake Error(?:\s+at\s+[^\n]+|\s+in\s+[^\n]+)?\s*:'),
-    rule('build.cmake_dependency', 'build', .95, r'\b(?:Could NOT find\b|Could not find a package configuration file|No CMAKE_\w+_COMPILER could be found)\b'),
+    rule('build.cmake_dependency', 'build', .95, r'\b(?:(?-i:Could NOT find)\b|Could not find a package configuration file|No CMAKE_\w+_COMPILER could be found)\b'),
     rule('build.ninja_error', 'build', .90, r'^\s*ninja:\s*error:\s*\S'),
     rule('build.ninja_target', 'build', .55, r'^\s*FAILED:\s+\S'),
     rule('build.ninja_terminal', 'build', .30, r'^\s*ninja:\s*build stopped:\s*subcommand failed\b'),

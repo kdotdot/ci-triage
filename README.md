@@ -1,3 +1,15 @@
+# Organización del repositorio
+
+`ci-triage`:  Núcleo del servicio. Código necesario en producción
+`data`:  Adquisición, curación y documentación del dataset
+`client`:  Cliente TypeScript minimo
+`evaluation`:  Metodología experimental
+`training`:  Ajuste del modelo local
+`configs`:  Configuraciones experimentales
+`scripts`:  Instalación y distribución
+`tests`:  Tests Python
+`artifacts`:  Archivos descargados o generados; gitignored
+
 Install (DATA ACQUIRE):
 
 Install python dependencies:

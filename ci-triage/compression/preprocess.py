@@ -280,7 +280,9 @@ def preprocess_log(log: str, tokenizer:AutoTokenizer, max_tokens: int = 4096) ->
 
     blocks = select_blocks(log, blocks, tokenizer, max_tokens)
 
-    if not blocks: return positional_fallback(log, tokenizer, max_tokens)
+    if not blocks: 
+        print("BLOQUES NO ENCONTRADOS. USANDO FALLBACK HEAD+TAIL")
+        return positional_fallback(log, tokenizer, max_tokens)
 
     return render_blocks(log, blocks)
 
@@ -360,22 +362,26 @@ if __name__ == "__main__":
     model_path = Path(os.environ["MODELS_DIR"]).expanduser() / "Qwen/Qwen3-1.7B"
     tokenizer = AutoTokenizer.from_pretrained(model_path,local_files_only=True,use_fast=True)
 
-    dev_manifest_path = Path(op.join(os.environ["DATASETS_DIR"],'raw_gh_logs/audit/splits/dev_manifest.jsonl')).expanduser()
-    with open(dev_manifest_path, encoding="utf-8") as f:
-        data = json.loads(f.readline())
-    path = Path(op.join(os.environ["DATASETS_DIR"],data['rawPath'])).expanduser()
-    print(f"{path= } \n \n")
-    with open(path, "r", encoding="utf-8") as f:
-        log = f.read()
-    pp_log = preprocess_log(log, tokenizer)
-    print(pp_log)
+    dev_manifest_path = Path(op.join(os.environ["DATASETS_DIR"],'raw_gh_logs/audit/splits/train_manifest.jsonl')).expanduser()
 
-    metrics = compression_metrics(
-        log,
-        pp_log,
-        tokenizer,
-        max_tokens=4096,
-    )
-    print(json.dumps(metrics, indent=4))
-    # print(f"{pp_log= }")
-    # print("\n".join(pp_log))
+    with open(dev_manifest_path, encoding="utf-8") as manifest:
+        for _ in range(10):
+        
+            
+            data = json.loads(manifest.readline())
+            path = Path(op.join(os.environ["DATASETS_DIR"],data['rawPath'])).expanduser()
+            print(f" \n \n{path= }")
+            with open(path, "r", encoding="utf-8") as f:
+                log = f.read()
+            pp_log = preprocess_log(log, tokenizer)
+            print(pp_log)
+
+            metrics = compression_metrics(
+                log,
+                pp_log,
+                tokenizer,
+                max_tokens=4096,
+            )
+            print(json.dumps(metrics, indent=4))
+            # print(f"{pp_log= }")
+            # print("\n".join(pp_log))

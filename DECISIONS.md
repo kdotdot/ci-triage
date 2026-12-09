@@ -20,11 +20,16 @@ RQ4	¿Qué valor incremental aporta un modelo local frente a las reglas determin
 RQ5	¿Qué valor incremental aporta el ajuste frente al mismo modelo con prompting?
 RQ6	¿Qué configuración minimiza el coste esperado cumpliendo las restricciones de seguridad, latencia y memoria?
 
-<!-- Interpretacion del enunciado -->
+
+<!-- Contexto -->
 
 Informacion diagnostica vs informacion resolutiva. Un preprocesador que conserva únicamente la información diagnóstica puede resultar excelente para el clasificador local, pero insuficiente para el agente encargado de corregir el código. Tambien se podria categorizar el resto informacion como Contextual (Versión del compilador..), Redundante(Mensajes duplicados) o irrelevante (Progreso de una descarga exitosa).
 
 Dentro de los logs existe MUCHA informacion redundante e irrelevante. Dependiendo del objetivo se debera eliminar la informacion diagnostica y contextual o no. Pero podria existir una reduccion de tokens MUY significativa simplemente eliminando la informacion redundante o irrelevante.
+
+A fin de acotar el trabajo nos centramos en la tarea de diagnosis de errores y toma de decisiones posteriores en lugar de centrarnos en la resolucion de dichos errores. Esto tiene una implicacion directa en el compresor de contexto. El objetivo es maximizar la informacion diagnostica sin evaluar la captacion de informacion resolutiva o de contexto.
+
+
 
 # 2. Trabajos relacionados
 
@@ -47,7 +52,7 @@ H6	Existe al menos una configuración de triage que reduce el coste respecto al 
 
 ## 3.1 Adquisición de datos
 
-La composición final, las distribuciones y los comandos de generación se documentan en DATASHEET.md.
+La composición final, las distribuciones y los comandos de generación se documentan en data/DATASHEET.md.
 
 ### Muestreo
 
@@ -360,4 +365,4 @@ La distribución real de fallos de CI de 540 se desconoce. Esta ausencia limita 
 
 ## Trabajo futuro
 
-
+Ampliar la evaluacion a informacion resolutiva y contextual. Out of the scope of the current research work.
