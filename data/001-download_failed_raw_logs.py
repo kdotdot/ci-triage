@@ -20,6 +20,9 @@ FAILURE_CONCLUSIONS = {'failure', 'timed_out'}
 # Match names, not arbitrary log content. Underscores and hyphens are separators.
 LINT_NAMES = re.compile(
     r'(?<![A-Za-z0-9])(?:lint(?:ing|er)?|format(?:ting|ter)?|fmt|prettier|eslint|oxlint|biome|ruff|clippy|flake8|black|checkstyle)(?![A-Za-z0-9])', re.I)
+# Generic commands may execute linters internally (e.g. npm run build/check).
+LINT_GENERIC_NAMES = re.compile(
+    r'(?<![A-Za-z0-9])(?:build(?:ing)?|compile|check(?:s|ing)?|validate|validation|verify|quality|analyse|analyze|analysis|ci)(?![A-Za-z0-9])', re.I)
 TEST_NAMES = re.compile(
     r'(?<![A-Za-z0-9])(?:tests?|testing|e2e|end[-_ ]to[-_ ]end|playwright|vitest|jest|cypress|pytest|unittest|specs?)(?![A-Za-z0-9])', re.I)
 FULL_SHA = re.compile(r'[0-9a-fA-F]{40}')
@@ -30,10 +33,23 @@ def failed_steps(job):
             if step.get('conclusion') in FAILURE_CONCLUSIONS]
 
 
-def lint_candidate(job):
-    """A failed lint/format job or explicitly failed lint/format step."""
-    return bool(LINT_NAMES.search(job.get('name') or '') or any(
-        LINT_NAMES.search(step.get('name') or '') for step in failed_steps(job)))
+def lint_reason(job, listed=None, workflow_id=None):
+    """Return the strongest metadata hint, not a cause label."""
+    if any(LINT_NAMES.search(step.get('name') or '') for step in failed_steps(job)):
+        return 'failed_lint_step'
+    if LINT_NAMES.search(job.get('name') or ''):
+        return 'lint_job_name'
+    listed = listed or {}
+    if any(LINT_NAMES.search(str(value or '')) for value in
+           (listed.get('name'), listed.get('path'), job.get('workflow_name'), workflow_id)):
+        return 'lint_workflow_name'
+    if any(LINT_GENERIC_NAMES.search(step.get('name') or '') for step in failed_steps(job)):
+        return 'generic_failed_step'
+    return None
+
+
+def lint_candidate(job, listed=None, workflow_id=None):
+    return lint_reason(job, listed, workflow_id) is not None
 
 
 def flaky_candidate(number, job, attempts, listed):
@@ -221,6 +237,7 @@ def iter_window_logs(repo, destination, session, created, max_per_run, lint=Fals
                 if workflow_id is not None else f'{base}/runs')
     stats = Counter()
     step_names = Counter()
+    lint_reasons = Counter()
 
     def progress(prefix):
         print(f'{prefix} {created} | runs: {stats["runs"]} | '
@@ -270,11 +287,15 @@ def iter_window_logs(repo, destination, session, created, max_per_run, lint=Fals
         # Apply the filters only after counting ALL existing failed logs.
         # If both flags are supplied, select the union of both candidate sets.
         candidate_modes = {}
+        candidate_lint_reasons = {}
         if lint or flaky:
             for number, job in failed:
                 modes = []
-                if lint and lint_candidate(job):
+                reason = lint_reason(job, listed, workflow_id) if lint else None
+                if reason:
                     modes.append('lint')
+                    candidate_lint_reasons[(number, job['id'])] = reason
+                    lint_reasons[reason] += 1
                 if flaky and flaky_candidate(number, job, attempts, listed):
                     modes.append('flaky')
                 if modes:
@@ -283,6 +304,13 @@ def iter_window_logs(repo, destination, session, created, max_per_run, lint=Fals
                       if (number, job['id']) in candidate_modes]
             if not failed:
                 continue
+        if lint:
+            # With a per-run cap, prefer direct lint evidence to broad hints.
+            priority = {'failed_lint_step': 0, 'lint_job_name': 1,
+                        'lint_workflow_name': 3, 'generic_failed_step': 3}
+            failed.sort(key=lambda pair: min(
+                priority.get(candidate_lint_reasons.get((pair[0], pair[1]['id'])), 4),
+                2 if 'flaky' in candidate_modes.get((pair[0], pair[1]['id']), []) else 4))
         stats['candidates'] += len(failed)
         save_json(directory / 'run.listed.json', listed)
         run = get_json(session, f'{base}/runs/{run_id}', directory / 'run.json')
@@ -328,10 +356,16 @@ def iter_window_logs(repo, destination, session, created, max_per_run, lint=Fals
                 save_json(job_dir / 'acquisition.json', {
                     'candidateFilters': candidate_modes[(number, job_id)],
                     'labelVerified': False,
+                    **({'lintCandidateReason': candidate_lint_reasons[(number, job_id)]}
+                       if (number, job_id) in candidate_lint_reasons else {}),
                 })
             stats['downloaded'] += 1
             yield job
     progress('Resumen del intervalo:')
+    if lint:
+        print('Motivos de selección lint (candidatos, no etiquetas):', file=sys.stderr)
+        for reason, count in sorted(lint_reasons.items()):
+            print(f'  {count}: {reason}', file=sys.stderr, flush=True)
     if step_names:
         print('Steps fallidos más frecuentes (máximo 10):', file=sys.stderr)
         for name, count in step_names.most_common(10):
@@ -381,7 +415,7 @@ def main():
     parser.add_argument('--windows', type=int, default=6, help='Número de intervalos temporales (por defecto: 6)')
     parser.add_argument('--max-per-run', type=int, default=2, help='Máximo de logs seleccionados por run, contando los existentes (por defecto: 2)')
     parser.add_argument('--until', help='Último día del periodo, inclusive, en UTC (YYYY-MM-DD; por defecto: ahora)')
-    parser.add_argument('--lint', action='store_true', help='Buscar candidatos: jobs o steps fallidos de lint/formato')
+    parser.add_argument('--lint', action='store_true', help='Buscar candidatos amplios: lint/formato en workflow/job/step o steps fallidos de build/check/validate' )
     parser.add_argument('--flaky', action='store_true', help='Buscar candidatos: step de tests fallido que pasa en un reintento posterior del mismo job y SHA')
     parser.add_argument('--workflow', help='ID numérico o nombre de archivo del workflow, p. ej. ci.yml')
     args = parser.parse_args()
