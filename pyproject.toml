@@ -45,4 +45,4 @@ select = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"**/diagnostic_patterns.py" = ["E501"]
+"**/patterns.py" = ["E501"]

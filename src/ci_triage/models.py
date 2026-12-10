@@ -1,4 +1,5 @@
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -11,6 +12,31 @@ type RawLog = str
 class LogLine(BaseModel):
     line_number: int
     content: str
+
+
+class ProcessedLog(BaseModel):
+    lines: list[LogLine]
+
+    def render(self, start_idx=None, end_idx=None, include_original_line_number=False) -> str:
+        if include_original_line_number:
+            return "\n".join(f"{line.line_number} {line.content}" for line in self.lines[start_idx:end_idx])
+        else:
+            return "\n".join(f"{line.content}" for line in self.lines[start_idx:end_idx])
+
+    def render_indices(
+        self,
+        indices: Iterable[int],
+        include_original_line_number: bool = False,
+    ) -> str:
+        lines = (self.lines[i] for i in indices)
+
+        if include_original_line_number:
+            return "\n".join(f"{line.line_number} {line.content}" for line in lines)
+
+        return "\n".join(line.content for line in lines)
+
+    def __len__(self):
+        return len(self.lines)
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,16 +56,13 @@ class CompressionBlock:
 
     @property
     def relevance(self) -> float:
-        return max(
-            (rule.weight for rule in self.matched_rules),
-            default=0.0,
-        )
+        return max((rule.weight for rule in self.matched_rules), default=0.0)
 
     @property
     def n_lines(self) -> int:
         return self.end - self.start + 1
 
-    def priority(self, alpha: float = 1.0) -> float:
+    def priority(self, alpha: float) -> float:
         return self.relevance / max(1, self.n_tokens) ** alpha
 
 
@@ -74,14 +97,14 @@ class CompressionMetrics(BaseModel):
 
 class CompressedLog(BaseModel):
     raw_log: RawLog
-    blocks: list[CompressionBlock]
-    metrics: CompressionMetrics
+    selected_blocks: list[CompressionBlock]
+    processed_log: ProcessedLog
 
     @property
-    def text(self) -> list[LogLine]:
+    def get_original_lines(self) -> list[LogLine]:
         lines = self.raw_log.splitlines()
-        indices = {i for block in self.blocks for i in range(block.start, block.end + 1)}
-        return [LogLine(line_number=i + 1, content=lines[i]) for i in sorted(indices)]
+        indices = {i for block in self.selected_blocks for i in range(block.start, block.end + 1)}
+        return [LogLine(line_number=i, content=lines[i - 1]) for i in sorted(indices)]
 
 
 # DIAGNOSIS

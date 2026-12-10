@@ -1,3 +1,4 @@
+from abc import abstractmethod
 from collections.abc import Sequence
 from typing import Protocol
 
@@ -5,15 +6,16 @@ from .models import CompressedLog, RawLog
 
 
 class Tokenizer(Protocol):
+    @abstractmethod
     def encode(self, text: str, *, add_special_tokens: bool = False) -> Sequence[int]: ...
+
+    def count_tokens(self, text: str) -> int:
+        return len(self.encode(text, add_special_tokens=False))
 
 
 class Compressor(Protocol):
-    def compress_log(
-        self,
-        log: RawLog,
-        max_tokens: int,
-    ) -> CompressedLog: ...
+    @abstractmethod
+    def compress_log(self, log: RawLog, tokenizer: Tokenizer, max_tokens: int) -> CompressedLog: ...
 
 
 # class Classifier(Protocol):

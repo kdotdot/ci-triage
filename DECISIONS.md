@@ -2,7 +2,7 @@
 
 <!-- Preguntas de investigacion -->
 
-La pregunta central de la prueba es esta: 
+La pregunta central de la prueba es esta:
 
 **RQ:**
 ```
@@ -134,7 +134,7 @@ Preguntas asociadas:
 Debe conservar la trazabilidad.
 
 no incluido de momento:
-Segmentación 
+Segmentación
 Protección diagnóstica independiente
 Gestión adaptativa del presupuesto de tokens
 
@@ -255,7 +255,7 @@ Utilizamos las etiquetas del dataset como ground truth
 
 Las principales métricas serían macro-F1, precision, recall, accuracy y matriz de confusión. Los errores de clasificación deben interpretarse también en términos de sus consecuencias posteriores.
 
-Confundir type con test tiene un impacto operacional diferente de confundir test con flaky. 
+Confundir type con test tiene un impacto operacional diferente de confundir test con flaky.
 
 #### Evaluacion de Decision
 
@@ -278,7 +278,7 @@ Resolution rate	Proporción de fallos efectivamente resueltos
 
 #### Evaluacion de Compresion
 
-El modelo frontera puede tener dos objetivos: 
+El modelo frontera puede tener dos objetivos:
 
   1- Diagnosticar la causa del fallo y la decision
   2- Arreglar el fallo (escalate)
@@ -368,3 +368,5 @@ La distribución real de fallos de CI de 540 se desconoce. Esta ausencia limita 
 ## Trabajo futuro
 
 Ampliar la evaluacion a informacion resolutiva y contextual. Out of the scope of the current research work.
+
+Considerar implementacion en Rust. Stronger types and improved speed. Se usa Python por facilidad y tiempo.
