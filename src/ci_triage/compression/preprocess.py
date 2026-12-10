@@ -1,26 +1,38 @@
+"""Rule-based log compression with original-line evidence and token metrics."""
+
 import re
-from dataclasses import dataclass
-from diagnostic_patterns import line_relevance
-from transformers import AutoTokenizer
+from collections.abc import Sequence
+
+from ..metrics import make_compression_metrics
+from ..models import CompressedLog, CompressionBlock, CompressionRule, LogLine, RawLog
+from ..protocols import Tokenizer
+from .diagnostic_patterns import match_diagnostics
 
 
-def count_tokens(tokenizer: AutoTokenizer, text: str) -> int:
+def count_tokens(tokenizer: Tokenizer, text: str) -> int:
     return len(tokenizer.encode(text, add_special_tokens=False))
 
 
-# --INDEXING--
-# O(n)
-def index_log(log: list[str]) -> list[str]:
-    return [f"{i + 1} {text}" for i, text in enumerate(log)]
-    # return "\n".join([f"{i + 1} {text}" for i, text in enumerate(lines)])
+# -- INDEXING --
 
 
-# --NORMALIZATION--
-TIMESTAMP_PATTERN = re.compile(
-    r"^\d{4}-\d{2}-\d{2}T"
-    r"\d{2}:\d{2}:\d{2}"
-    r"(?:\.\d+)?Z(?: |$)"
-)
+def index_log(log: list[str]) -> list[LogLine]:
+    return [LogLine(line_number=i, content=text) for i, text in enumerate(log, start=1)]
+
+
+def render_log_lines(lines: Sequence[LogLine]) -> str:
+    """Use the same numbered representation for token counting and classifier input."""
+    return "\n".join(f"{line.line_number} {line.content}" for line in lines)
+
+
+def render_blocks(log: list[LogLine], blocks: Sequence[CompressionBlock]) -> str:
+    indices = {i for block in blocks for i in range(block.start, block.end + 1)}
+    return render_log_lines([log[i] for i in sorted(indices)])
+
+
+# -- NORMALIZATION --
+
+TIMESTAMP_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z(?: |$)")
 ANSI_PATTERN = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
@@ -40,358 +52,227 @@ def remove_BOM(text: str) -> str:
     return text.removeprefix("\ufeff")
 
 
-# O(n)
-def normalize(log: list[str]) -> list[str]:
+def normalize(log: list[LogLine]) -> list[LogLine]:
+    """Normalize a separate view for matching; never change original line numbers."""
     normalized = []
-    for i, text in enumerate(log):
-        text = standardize_eol(text)
-        if i == 0:
+    for line in log:
+        text = standardize_eol(line.content)
+        if line.line_number == 1:
             text = remove_BOM(text)
-        text = remove_ansi(text)
-        text = remove_timestamps(text)
-        normalized.append(text)
+        text = remove_timestamps(remove_ansi(text))
+        normalized.append(LogLine(line_number=line.line_number, content=text))
     return normalized
 
 
-# --DIAGNOSTICO--
+# -- DIAGNOSTIC BLOCKS --
 
 
-@dataclass(slots=True)
-class Block:
-    start: int
-    end: int
-    relevance: float
-    tokens: int = 0
-    priority: float = 0.0
+def _collect_rules(matches: Sequence[Sequence[CompressionRule]]) -> list[CompressionRule]:
+    """Collect unique rules in first-match order."""
+    return list({rule.id: rule for line_matches in matches for rule in line_matches}.values())
 
 
 def build_blocks(
-    log: list[str],
+    log: list[LogLine],
     before: int = 3,
     after: int = 8,
     max_block_lines: int = 32,
-) -> list[Block]:
+) -> tuple[list[CompressionBlock], float | None]:
+    """Build blocks from normalized lines; start/end are zero-based and inclusive."""
     if before < 0 or after < 0:
         raise ValueError("Invalid context window")
     if max_block_lines < before + after + 1:
         raise ValueError("Block limit smaller than context window")
 
-    blocks: list[Block] = []
-    n = len(log)
-    # Calculate relevance without original line indices
-    scores = [line_relevance(line.partition(" ")[2]) for line in log]
-    if not scores:
+    matches = [match_diagnostics(line.content) for line in log]
+    scores = [max((rule.weight for rule in rules), default=0.0) for rules in matches]
+    max_score = max(scores, default=0.0)
+    threshold = next((value for value in (0.70, 0.30, 0.20) if max_score >= value), None)
+    if threshold is None:
         return [], None
 
-    threshold = 0.70
-    max_score = max(scores)
-    if max_score < threshold:
-        if max_score >= 0.30:
-            threshold = 0.30
-        elif max_score >= 0.20:
-            threshold = 0.20
-        else:
-            return [], None
-
+    blocks: list[CompressionBlock] = []
     for i, score in enumerate(scores):
         if score < threshold:
             continue
         start = max(0, i - before)
-        end = min(n, i + after + 1)
-        relevance = max(scores[start:end])
-        # Merge overlapping windows if they fit within the limit
+        end = min(len(log) - 1, i + after)
+
+        # Merge overlapping windows only when the merged block fits the line limit.
         if blocks:
             previous = blocks[-1]
             merged_end = max(previous.end, end)
-            if start < previous.end and merged_end - previous.start <= max_block_lines:
+            if start <= previous.end and merged_end - previous.start + 1 <= max_block_lines:
                 previous.end = merged_end
-                previous.relevance = max(previous.relevance, relevance)
+                previous.matched_rules = _collect_rules(matches[previous.start : merged_end + 1])
                 continue
-        blocks.append(Block(start=start, end=end, relevance=relevance))
+
+        blocks.append(CompressionBlock(start=start, end=end, matched_rules=_collect_rules(matches[start : end + 1])))
     return blocks, threshold
 
 
+def deduplicate_blocks(log: list[LogLine], blocks: list[CompressionBlock]) -> list[CompressionBlock]:
+    """Deduplicate by normalized content rather than original line numbers."""
+    unique: dict[tuple[str, ...], CompressionBlock] = {}
+    for block in blocks:
+        signature = tuple(line.content for line in log[block.start : block.end + 1])
+        previous = unique.get(signature)
+        if previous is None or block.relevance > previous.relevance:
+            unique[signature] = block
+    return list(unique.values())
+
+
 def rank_blocks(
-    log: list[str],
-    blocks: list[Block],
-    tokenizer,
+    log: list[LogLine],
+    blocks: list[CompressionBlock],
+    tokenizer: Tokenizer,
     alpha: float = 0.5,
-) -> list[Block]:
+) -> list[CompressionBlock]:
     if not 0 <= alpha <= 1:
         raise ValueError("alpha must be between 0 and 1")
     for block in blocks:
-        text = "\n".join(log[block.start : block.end])
-        block.tokens = len(
-            tokenizer.encode(
-                text,
-                add_special_tokens=False,
-            )
-        )
-        block.priority = block.relevance / max(1, block.tokens) ** alpha
-    return sorted(blocks, key=lambda b: (-b.priority, -b.relevance, b.tokens, b.start))
-
-
-def render_blocks(log: list[str], blocks: list[Block]) -> str:
-    indices = {i for block in blocks for i in range(block.start, block.end)}
-    return "\n".join(log[i] for i in sorted(indices))
+        block.n_tokens = count_tokens(tokenizer, render_log_lines(log[block.start : block.end + 1]))
+    return sorted(blocks, key=lambda b: (-b.priority(alpha), -b.relevance, b.n_tokens, b.start))
 
 
 def select_blocks(
-    log: list[str],
-    blocks: list[Block],
-    tokenizer,
+    log: list[LogLine],
+    blocks: list[CompressionBlock],
+    tokenizer: Tokenizer,
     max_tokens: int = 4096,
-) -> list[Block]:
-
+) -> list[CompressionBlock]:
+    """Greedy selection using the exact cost of the union of selected lines."""
     if max_tokens <= 0:
         raise ValueError("max_tokens must be greater than 0")
 
-    def count_tokens(text: str) -> int:
-        return len(
-            tokenizer.encode(
-                text,
-                add_special_tokens=False,
-            )
-        )
-
-    selected: list[Block] = []
+    selected: list[CompressionBlock] = []
     selected_indices: set[int] = set()
-    used_tokens = 0
-
-    # Greedy selection
     for block in blocks:
-        new_indices = [i for i in range(block.start, block.end) if i not in selected_indices]
-
-        if not new_indices:
+        candidate_indices = selected_indices.union(range(block.start, block.end + 1))
+        if candidate_indices == selected_indices:
             continue
-
-        # Reuse cached token count if there is no overlap
-        if len(new_indices) == block.end - block.start:
-            cost = block.tokens
-        else:
-            text = "\n".join(log[i] for i in new_indices)
-            cost = count_tokens(text)
-
-        # Estimate separator cost
-        if selected:
-            cost += 1
-
-        if used_tokens + cost > max_tokens:
-            continue
-
-        selected.append(block)
-        selected_indices.update(new_indices)
-        used_tokens += cost
-
-    # Verify exact token budget
-    while selected:
-        result = render_blocks(log, selected)
-
-        if count_tokens(result) <= max_tokens:
-            break
-
-        # Remove the lowest-priority selected block
-        selected.pop()
-
+        candidate = render_log_lines([log[i] for i in sorted(candidate_indices)])
+        if count_tokens(tokenizer, candidate) <= max_tokens:
+            selected.append(block)
+            selected_indices = candidate_indices
     return selected
 
 
-# --FALLBACK--
+# -- POSITIONAL FALLBACK --
+
+
 def positional_fallback(
-    log: list[str],
-    tokenizer,
+    log: list[LogLine],
+    tokenizer: Tokenizer,
     max_tokens: int = 4096,
     head_ratio: float = 0.20,
-) -> str:
-
+    *,
+    normalized_log: list[LogLine] | None = None,
+) -> list[CompressionBlock]:
+    """Return inclusive head/tail blocks, without exceeding the numbered-text budget."""
     if max_tokens <= 0:
         raise ValueError("max_tokens must be greater than 0")
     if not 0 <= head_ratio <= 1:
         raise ValueError("head_ratio must be between 0 and 1")
+    if not log:
+        return []
 
     head_budget = int(max_tokens * head_ratio)
+    head_end = 0  # Exclusive boundary while selecting the head.
+    if head_budget:
+        for end in range(1, len(log) + 1):
+            if count_tokens(tokenizer, render_log_lines(log[:end])) > head_budget:
+                break
+            head_end = end
 
-    head = []
-    tail = []
-
-    head_tokens = 0
-    tail_tokens = 0
-
-    # Select head
-    for line in log:
-        cost = count_tokens(tokenizer, line + "\n")
-        if head_tokens + cost > head_budget:
+    # Allocate all unused budget to the tail, without overlapping the head.
+    tail_start = len(log)
+    for start in range(len(log) - 1, head_end - 1, -1):
+        candidate = render_log_lines(log[:head_end] + log[start:])
+        if count_tokens(tokenizer, candidate) > max_tokens:
             break
-        head.append(line)
-        head_tokens += cost
+        tail_start = start
 
-    # Transfer unused head budget to tail
-    tail_budget = max_tokens - head_tokens
-
-    # Select tail, avoiding overlap with head
-    for i in range(len(log) - 1, len(head) - 1, -1):
-        line = log[i]
-        cost = count_tokens(tokenizer, line + "\n")
-        if tail_tokens + cost > tail_budget:
-            break
-        tail.append(line)
-        tail_tokens += cost
-    tail.reverse()
-
-    # Verify exact token budget
-    result = "\n".join(head + tail)
-    while count_tokens(tokenizer, result) > max_tokens:
-        if head:
-            head.pop()
-        elif tail:
-            tail.pop(0)
+    spans: list[tuple[int, int]] = []
+    if head_end:
+        spans.append((0, head_end - 1))
+    if tail_start < len(log):
+        if spans and tail_start == head_end:
+            spans[-1] = (0, len(log) - 1)
         else:
-            break
-        result = "\n".join(head + tail)
+            spans.append((tail_start, len(log) - 1))
 
-    return result
-
-
-# -- DEDUPLICADO --
-def deduplicate_blocks(
-    log: list[str],
-    blocks: list[Block],
-) -> list[Block]:
-
-    unique: dict[tuple[str, ...], Block] = {}
-
-    for block in blocks:
-        signature = tuple(line.partition(" ")[2] for line in log[block.start : block.end])
-
-        previous = unique.get(signature)
-
-        if previous is None or block.relevance > previous.relevance:
-            unique[signature] = block
-
-    return list(unique.values())
+    normalized = normalized_log if normalized_log is not None else normalize(log)
+    return [
+        CompressionBlock(
+            start=start,
+            end=end,
+            matched_rules=_collect_rules([match_diagnostics(line.content) for line in normalized[start : end + 1]]),
+            n_tokens=count_tokens(tokenizer, render_log_lines(log[start : end + 1])),
+        )
+        for start, end in spans
+    ]
 
 
-# --MAIN PREPROCESS FN--
-def preprocess_log(log: str, tokenizer: AutoTokenizer, max_tokens: int = 4096) -> str:
-    if max_tokens < 0:
-        raise ValueError("max_tokens must be greater than 0")
-    log = log.split("\n")
-    if log[-1] == "\n":
-        log.pop()  # Elimina la ultima linea del log si esta vacia
-
-    log = normalize(log)
-    log = index_log(log)
-
-    blocks, threshold = build_blocks(log)
-
-    print(f"{blocks= } {threshold= }")
-    # Si no se encuentra ningun bloque devuelve head+tail
-    if not blocks:
-        print("BLOQUES NO ENCONTRADOS. USANDO FALLBACK HEAD+TAIL")
-        return positional_fallback(log, tokenizer, max_tokens)
-    blocks = deduplicate_blocks(log, blocks)
-    blocks = rank_blocks(log, blocks, tokenizer)
-    # for block in blocks:
-    #     print(
-    #         f"Lines: {block.start + 1}-{block.end} | "
-    #         f"Relevance: {block.relevance:.2f} | "
-    #         f"Tokens: {block.tokens} | "
-    #         f"Priority: {block.priority:.5f}"
-    #     )
-
-    blocks = select_blocks(log, blocks, tokenizer, max_tokens)
-
-    if not blocks:
-        print("BLOQUES NO ENCONTRADOS. USANDO FALLBACK HEAD+TAIL")
-        return positional_fallback(log, tokenizer, max_tokens)
-
-    return render_blocks(log, blocks)
+# -- MAIN PREPROCESS FUNCTION --
 
 
-# -- METRICAS DE COMPRESION --
-def compression_metrics(
-    raw_log: str,
-    processed_log: str,
-    tokenizer,
-    max_tokens: int = 4096,
-) -> dict:
-
+def preprocess_log(log: RawLog, tokenizer: Tokenizer, max_tokens: int = 4096) -> CompressedLog:
     if max_tokens <= 0:
         raise ValueError("max_tokens must be greater than 0")
 
-    raw_tokens = len(tokenizer.encode(raw_log, add_special_tokens=False, verbose=False))
+    # Match the line-splitting convention in CompressedLog.text.
+    original_lines = index_log(log.splitlines())
+    normalized_lines = normalize(original_lines)
 
-    processed_tokens = len(tokenizer.encode(processed_log, add_special_tokens=False, verbose=False))
+    blocks, _ = build_blocks(normalized_lines)
+    if blocks:
+        blocks = deduplicate_blocks(normalized_lines, blocks)
+        blocks = rank_blocks(original_lines, blocks, tokenizer)
+        blocks = select_blocks(original_lines, blocks, tokenizer, max_tokens)
+    if not blocks:
+        blocks = positional_fallback(original_lines, tokenizer, max_tokens, normalized_log=normalized_lines)
 
-    raw_lines = raw_log.count("\n") + int(bool(raw_log) and not raw_log.endswith("\n"))
+    # Metrics describe the exact numbered text rendered from CompressedLog.text.
+    processed_log = render_blocks(original_lines, blocks)
+    raw_tokens = count_tokens(tokenizer, log)
+    processed_tokens = count_tokens(tokenizer, processed_log)
+    metrics = make_compression_metrics(log, processed_log, raw_tokens, processed_tokens, max_tokens)
 
-    processed_lines = processed_log.count("\n") + int(
-        bool(processed_log) and not processed_log.endswith("\n")
-    )
+    return CompressedLog(raw_log=log, blocks=blocks, metrics=metrics)
 
-    raw_chars = len(raw_log)
-    processed_chars = len(processed_log)
 
-    def ratio(a, b):
-        return a / b if b else None
+class RuleBasedCompressor:
+    """Concrete implementation of the Compressor protocol."""
 
-    def reduction(original, processed):
-        return 1 - processed / original if original else None
+    def __init__(self, tokenizer: Tokenizer) -> None:
+        self.tokenizer = tokenizer
 
-    return {
-        # Absolute metrics
-        "raw_tokens": raw_tokens,
-        "processed_tokens": processed_tokens,
-        "raw_lines": raw_lines,
-        "processed_lines": processed_lines,
-        "raw_chars": raw_chars,
-        "processed_chars": processed_chars,
-        # Token compression
-        "compression_ratio": ratio(raw_tokens, processed_tokens),
-        "token_reduction_rate": reduction(raw_tokens, processed_tokens),
-        "token_retention_rate": ratio(processed_tokens, raw_tokens),
-        # Line compression
-        "line_reduction_rate": reduction(raw_lines, processed_lines),
-        "line_retention_rate": ratio(processed_lines, raw_lines),
-        # Character compression
-        "character_reduction_rate": reduction(raw_chars, processed_chars),
-        # Token budget
-        "max_tokens": max_tokens,
-        "budget_utilization": processed_tokens / max_tokens,
-        "remaining_tokens": max_tokens - processed_tokens,
-        "within_budget": processed_tokens <= max_tokens,
-    }
+    def compress_log(self, log: RawLog, max_tokens: int = 4096) -> CompressedLog:
+        return preprocess_log(log, self.tokenizer, max_tokens)
 
 
 if __name__ == "__main__":
     import json
-    import os
-    import os.path as op
+    from itertools import islice
     from pathlib import Path
 
-    model_path = Path(os.environ["MODELS_DIR"]).expanduser() / "Qwen/Qwen3-1.7B"
+    from transformers import AutoTokenizer
+
+    from ..paths import DATASETS_DIR, MODELS_DIR
+
+    model_path = Path(MODELS_DIR / "Qwen/Qwen3-1.7B")
     tokenizer = AutoTokenizer.from_pretrained(model_path, local_files_only=True, use_fast=True)
+    dev_manifest_path = Path(DATASETS_DIR / "failed_gh_ci/splits/train_manifest.jsonl")
 
-    dev_manifest_path = Path(
-        op.join(os.environ["DATASETS_DIR"], "raw_gh_logs/audit/splits/train_manifest.jsonl")
-    ).expanduser()
-
-    with open(dev_manifest_path, encoding="utf-8") as manifest:
-        for _ in range(10):
-            data = json.loads(manifest.readline())
-            path = Path(op.join(os.environ["DATASETS_DIR"], data["rawPath"])).expanduser()
-            print(f" \n \n{path= }")
-            with open(path, "r", encoding="utf-8") as f:
-                log = f.read()
-            pp_log = preprocess_log(log, tokenizer)
-            print(pp_log)
-
-            metrics = compression_metrics(
-                log,
-                pp_log,
-                tokenizer,
-                max_tokens=4096,
-            )
-            print(json.dumps(metrics, indent=4))
-            # print(f"{pp_log= }")
-            # print("\n".join(pp_log))
+    with dev_manifest_path.open(encoding="utf-8") as manifest:
+        for row in islice(manifest, 10):
+            data = json.loads(row)
+            path = DATASETS_DIR / data["rawPath"]
+            print(f"\n\n{path=}")
+            with path.open(encoding="utf-8", newline="") as source:
+                log = source.read()
+            result = preprocess_log(log, tokenizer)
+            print(render_log_lines(result.text))
+            print(result.metrics.model_dump_json(indent=4))
+            break

@@ -189,8 +189,7 @@ def duration_seconds(started_at, completed_at):
     if start is None or end is None:
         return None
     delta = (
-        datetime.fromisoformat(end.replace("Z", "+00:00"))
-        - datetime.fromisoformat(start.replace("Z", "+00:00"))
+        datetime.fromisoformat(end.replace("Z", "+00:00")) - datetime.fromisoformat(start.replace("Z", "+00:00"))
     ).total_seconds()
     return delta if delta >= 0 else None
 
@@ -244,11 +243,7 @@ def execution_observed(job):
             )
         ):
             return True
-    if (
-        substantive
-        and all(s["name"] for s in steps)
-        and all(s["conclusion"] == "skipped" for s in substantive)
-    ):
+    if substantive and all(s["name"] for s in steps) and all(s["conclusion"] == "skipped" for s in substantive):
         return False
     # No positive evidence is not proof of no execution (especially cancelled or missing steps).
     return None
@@ -269,20 +264,12 @@ TERMINAL_CONCLUSIONS = {
 
 def explicit_sha(value):
     # GitHub Actions head_sha is a full 40-character commit SHA, not a placeholder.
-    return (
-        value.lower()
-        if isinstance(value, str) and re.fullmatch(r"[0-9a-fA-F]{40}", value)
-        else None
-    )
+    return value.lower() if isinstance(value, str) and re.fullmatch(r"[0-9a-fA-F]{40}", value) else None
 
 
 def retry_history(run_dir, run, attempt, job, job_id):
     total = as_int(run.get("run_attempt"))
-    directories = {
-        int(p.name): p
-        for p in (run_dir / "attempts").glob("*")
-        if p.is_dir() and p.name.isdecimal()
-    }
+    directories = {int(p.name): p for p in (run_dir / "attempts").glob("*") if p.is_dir() and p.name.isdecimal()}
     expected = set(range(1, total + 1)) if total is not None and 0 < total <= 10000 else set()
     available, incomplete, matches, ambiguous = [], [], [], []
     name, current_sha = string(job.get("name")), explicit_sha(job.get("head_sha"))
@@ -295,17 +282,11 @@ def retry_history(run_dir, run, attempt, job, job_id):
         and len(current_named) == 1
         and current_named[0].get("id") == job_id
         and explicit_sha(current_named[0].get("head_sha")) == current_sha
-        and (
-            not explicit_sha(run.get("head_sha"))
-            or explicit_sha(run.get("head_sha")) == current_sha
-        )
+        and (not explicit_sha(run.get("head_sha")) or explicit_sha(run.get("head_sha")) == current_sha)
     )
     known_run_id = as_int(run.get("id")) or as_int(job.get("run_id"))
     if unique_current and (
-        (
-            known_run_id is not None
-            and any(j.get("run_id") not in (None, known_run_id) for j in (job, current_named[0]))
-        )
+        (known_run_id is not None and any(j.get("run_id") not in (None, known_run_id) for j in (job, current_named[0])))
         or any(j.get("run_attempt") not in (None, attempt) for j in (job, current_named[0]))
         or job.get("id") not in (None, job_id)
     ):
@@ -336,11 +317,9 @@ def retry_history(run_dir, run, attempt, job, job_id):
             ambiguous.append(number)
             reasons[str(number)] = "missing_head_sha" if not other_sha else "different_head_sha"
             continue
-        if (
-            known_run_id is not None
-            and other.get("run_id") is not None
-            and other["run_id"] != known_run_id
-        ) or (other.get("run_attempt") is not None and other["run_attempt"] != number):
+        if (known_run_id is not None and other.get("run_id") is not None and other["run_id"] != known_run_id) or (
+            other.get("run_attempt") is not None and other["run_attempt"] != number
+        ):
             ambiguous.append(number)
             reasons[str(number)] = "contradictory_job_identity"
             continue
@@ -354,16 +333,12 @@ def retry_history(run_dir, run, attempt, job, job_id):
                 conclusion=string(other.get("conclusion")),
                 startedAt=iso_date(other.get("started_at")),
                 completedAt=iso_date(other.get("completed_at")),
-                durationSeconds=duration_seconds(
-                    other.get("started_at"), other.get("completed_at")
-                ),
+                durationSeconds=duration_seconds(other.get("started_at"), other.get("completed_at")),
                 executionObserved=execution_observed(other),
             )
         )
     missing = sorted(expected - set(available))
-    complete = (
-        bool(expected) and not missing and not incomplete and not (set(directories) - expected)
-    )
+    complete = bool(expected) and not missing and not incomplete and not (set(directories) - expected)
     later = [m for m in matches if m["runAttempt"] > attempt]
     later_known = (
         unique_current
@@ -390,9 +365,7 @@ def retry_history(run_dir, run, attempt, job, job_id):
     passed = (
         True
         if any(
-            m["executionObserved"] is True
-            and m["status"] == "completed"
-            and m["conclusion"] == "success"
+            m["executionObserved"] is True and m["status"] == "completed" and m["conclusion"] == "success"
             for m in later
         )
         else False
@@ -471,9 +444,7 @@ def audit_sample(entry, datasets):
     att, att_state = read_object(attempt_dir / "attempt.json")
     job, job_state = read_object(job_dir / "job.json")
     jobs, jobs_state = jobs_data(attempt_dir / "jobs.json")
-    annotations, annotation_counts, annotations_state = check_annotations(
-        job_dir / "annotations.json"
-    )
+    annotations, annotation_counts, annotations_state = check_annotations(job_dir / "annotations.json")
     workflow_sha, workflow_state = workflow_digest(run_dir / "workflow.yml")
     states = dict(
         run=run_state,
@@ -504,9 +475,7 @@ def audit_sample(entry, datasets):
     if jobs_state == "available" and not any(j.get("id") == job_id for j in jobs):
         issues.append("job_not_in_attempt_jobs")
     sha = string(run.get("head_sha")) or string(job.get("head_sha"))
-    if sha and any(
-        v and v != sha for v in (string(job.get("head_sha")), string(att.get("head_sha")))
-    ):
+    if sha and any(v and v != sha for v in (string(job.get("head_sha")), string(att.get("head_sha")))):
         issues.append("mismatch_head_sha")
     created = iso_date(run.get("created_at"))
     if not created:
@@ -532,9 +501,7 @@ def audit_sample(entry, datasets):
     status = "invalid" if fatal.intersection(issues) else ("suspect" if issues else "valid")
     steps = step_metadata(job)
     check_url = string(job.get("check_run_url")) or ""
-    check_match = re.fullmatch(
-        r"https://api\.github\.com/repos/[^/]+/[^/]+/check-runs/(\d+)", check_url
-    )
+    check_match = re.fullmatch(r"https://api\.github\.com/repos/[^/]+/[^/]+/check-runs/(\d+)", check_url)
     lookup, _ = read_object(run_dir / "workflow.lookup.json")
     workflow_lookup = (
         dict(
@@ -576,11 +543,7 @@ def audit_sample(entry, datasets):
         steps=steps,
         failedSteps=None
         if steps is None
-        else [
-            step["number"]
-            for step in steps
-            if step["conclusion"] in FAILURES and step["number"] is not None
-        ],
+        else [step["number"] for step in steps if step["conclusion"] in FAILURES and step["number"] is not None],
         checkRunId=int(check_match.group(1)) if check_match else None,
         checkAnnotations=annotations,
         checkAnnotationCounts=annotation_counts,
@@ -665,10 +628,7 @@ def teacher_metadata(row):
     context["steps"] = (
         None
         if steps is None
-        else [
-            {k: step[k] for k in ("number", "name", "status", "conclusion", "durationSeconds")}
-            for step in steps
-        ]
+        else [{k: step[k] for k in ("number", "name", "status", "conclusion", "durationSeconds")} for step in steps]
     )
     context["failedSteps"] = row["failedSteps"]
     context["githubRetryHistory"] = {
@@ -691,9 +651,7 @@ def teacher_metadata(row):
                         "durationSeconds",
                     )
                 },
-                "relativeToCurrentAttempt": "later"
-                if match["runAttempt"] > row["runAttempt"]
-                else "earlier",
+                "relativeToCurrentAttempt": "later" if match["runAttempt"] > row["runAttempt"] else "earlier",
             }
             for match in history["matchingJobs"]
         ],
@@ -716,9 +674,7 @@ def teacher_metadata(row):
 def distribution(values):
     values = sorted(v for v in values if v is not None)
     if not values:
-        return dict(
-            count=0, min=None, median=None, p75=None, p90=None, p95=None, p99=None, max=None
-        )
+        return dict(count=0, min=None, median=None, p75=None, p90=None, p95=None, p99=None, max=None)
     return dict(
         count=len(values),
         min=values[0],
@@ -729,9 +685,7 @@ def distribution(values):
 
 
 def status_counts(rows):
-    return {
-        s: sum(r["validationStatus"] == s for r in rows) for s in ("valid", "suspect", "invalid")
-    }
+    return {s: sum(r["validationStatus"] == s for r in rows) for s in ("valid", "suspect", "invalid")}
 
 
 def summarize(rows):
@@ -739,11 +693,7 @@ def summarize(rows):
         total=len(rows),
         **status_counts(rows),
         distinctValidJobIdentities=len(
-            {
-                (r["repo"], r["runId"], r["runAttempt"], r["jobId"])
-                for r in rows
-                if r["validationStatus"] == "valid"
-            }
+            {(r["repo"], r["runId"], r["runAttempt"], r["jobId"]) for r in rows if r["validationStatus"] == "valid"}
         ),
         readableLogCount=sum(r["sha256"] is not None for r in rows),
         bytes=distribution(r["bytes"] for r in rows),
@@ -787,8 +737,7 @@ def select_one_per_run(rows, seed=SELECTION_SEED):
             and row["sha256"] is not None
             and row["conclusion"] in FAILURES
             and not any(
-                issue.startswith("mismatch_") or issue == "job_not_in_attempt_jobs"
-                for issue in row["validationIssues"]
+                issue.startswith("mismatch_") or issue == "job_not_in_attempt_jobs" for issue in row["validationIssues"]
             )
         )
 
@@ -805,9 +754,7 @@ def select_one_per_run(rows, seed=SELECTION_SEED):
         ]
         # Independent seed per run: stable if input order changes or other runs are added.
         run_seed = hashlib.sha256(
-            json.dumps([seed, repo, run_id], ensure_ascii=False, separators=(",", ":")).encode(
-                "utf-8"
-            )
+            json.dumps([seed, repo, run_id], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         ).digest()
         chosen = random.Random(run_seed).choice(representatives) if representatives else None
         if chosen is not None:
@@ -919,35 +866,25 @@ def execution_statistics(rows):
         byFailedStep=dict(sorted(failed_steps.items())),
         durations=dict(
             jobSeconds=distribution(r["jobDurationSeconds"] for r in rows),
-            stepSeconds=distribution(
-                s["durationSeconds"] for r in rows for s in (r["steps"] or [])
-            ),
+            stepSeconds=distribution(s["durationSeconds"] for r in rows for s in (r["steps"] or [])),
             failedStepSeconds=distribution(
-                s["durationSeconds"]
-                for r in rows
-                for s in (r["steps"] or [])
-                if s["conclusion"] in FAILURES
+                s["durationSeconds"] for r in rows for s in (r["steps"] or []) if s["conclusion"] in FAILURES
             ),
         ),
         stepCoverage=dict(
             available=sum(r["steps"] is not None for r in rows),
-            withFailedSteps=sum(
-                any(s["conclusion"] in FAILURES for s in (r["steps"] or [])) for r in rows
-            ),
+            withFailedSteps=sum(any(s["conclusion"] in FAILURES for s in (r["steps"] or [])) for r in rows),
         ),
         checkAnnotations=dict(
             **annotation_stats(rows),
             byLevel=dict(annotation_totals),
             byRepository={
-                repo: annotation_stats(members)
-                for repo, members in sorted(grouped(rows, lambda r: r["repo"]).items())
+                repo: annotation_stats(members) for repo, members in sorted(grouped(rows, lambda r: r["repo"]).items())
             },
         ),
         workflowCoverage=dict(
             withHash=sum(r["workflowSha256"] is not None for r in rows),
-            distinctHashes=len(
-                {r["workflowSha256"] for r in rows if r["workflowSha256"] is not None}
-            ),
+            distinctHashes=len({r["workflowSha256"] for r in rows if r["workflowSha256"] is not None}),
         ),
     )
 
@@ -959,9 +896,7 @@ def make_report(rows):
         if len(members) > 1:
             for r in members:
                 r["exactDuplicateGroupId"] = sha
-            duplicates.append(
-                dict(sha256=sha, count=len(members), sampleIds=[r["id"] for r in members])
-            )
+            duplicates.append(dict(sha256=sha, count=len(members), sampleIds=[r["id"] for r in members]))
     # Separate same job stored twice from separate jobs of a matrix/run.
     jobs = grouped(rows, lambda r: (r["repo"], r["runId"], r["runAttempt"], r["jobId"]))
     runs = grouped(rows, lambda r: r["relatedGroupId"])
@@ -991,15 +926,11 @@ def make_report(rows):
         distinctJobIdentities=len(jobs),
         byRepository=by_repo,
         **execution_statistics(rows),
-        validationIssues=dict(
-            sorted(Counter(i for r in rows for i in r["validationIssues"]).items())
-        ),
+        validationIssues=dict(sorted(Counter(i for r in rows for i in r["validationIssues"]).items())),
         exactDuplicates=duplicates,
         exactDuplicateExcess=sum(g["count"] - 1 for g in duplicates),
         duplicateJobIdentities=[
-            {"key": k, "sampleIds": [r["id"] for r in v]}
-            for k, v in sorted(jobs.items())
-            if len(v) > 1
+            {"key": k, "sampleIds": [r["id"] for r in v]} for k, v in sorted(jobs.items()) if len(v) > 1
         ],
         relatedRunGroups=related(runs),
         relatedCommitGroups=related(commits),
@@ -1010,9 +941,7 @@ def make_report(rows):
         },
         retryHistory={
             "completeLogs": sum(r["retryHistory"]["historyComplete"] for r in rows),
-            "multipleAttemptsLogs": sum(
-                (r["retryHistory"]["totalRunAttempts"] or 0) > 1 for r in rows
-            ),
+            "multipleAttemptsLogs": sum((r["retryHistory"]["totalRunAttempts"] or 0) > 1 for r in rows),
             "matchingJobAppearedLater": tri_counts(rows, "matchingJobAppearedLater"),
             "matchingJobRetried": tri_counts(rows, "matchingJobRetried"),
             "matchingJobPassedLater": tri_counts(rows, "matchingJobPassedLater"),
@@ -1080,10 +1009,7 @@ def execution_markdown(report):
         for row in sorted(report[key], key=lambda r: (-r["total"], r["repo"], r["name"])):
             out.append(
                 "| "
-                + " | ".join(
-                    md_cell(row[k])
-                    for k in ("repo", "name", "total", "valid", "suspect", "invalid")
-                )
+                + " | ".join(md_cell(row[k]) for k in ("repo", "name", "total", "valid", "suspect", "invalid"))
                 + " |"
             )
     for title, key in [
@@ -1096,10 +1022,9 @@ def execution_markdown(report):
         ("Steps fallidos por nombre", "byFailedStep"),
     ]:
         out += ["", f"### {title}", "", "| Valor | Muestras |", "|---|---:|"]
-        out += [
-            f"| {md_cell(k)} | {v} |"
-            for k, v in sorted(report[key].items(), key=lambda p: (-p[1], p[0]))
-        ] or ["| Sin datos | 0 |"]
+        out += [f"| {md_cell(k)} | {v} |" for k, v in sorted(report[key].items(), key=lambda p: (-p[1], p[0]))] or [
+            "| Sin datos | 0 |"
+        ]
     out += [
         "",
         "## Duraciones (segundos)",
@@ -1444,9 +1369,7 @@ def markdown(report):
     ]
     for title, key in [("Patrones de salida", "outputPatterns")]:
         out += ["", f"## {title}", "", "| Patrón | Logs | Líneas |", "|---|---:|---:|"]
-        for k, v in sorted(
-            report[key].items(), key=lambda item: (-item[1]["logs"], -item[1]["lines"], item[0])
-        ):
+        for k, v in sorted(report[key].items(), key=lambda item: (-item[1]["logs"], -item[1]["lines"], item[0])):
             out.append(f"| {k} | {v['logs']} | {v['lines']} |")
     out += execution_markdown(report)
     out += field_dictionary()
@@ -1465,9 +1388,7 @@ def write_atomic(path, text):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--seed", type=int, default=SELECTION_SEED, help="Reproducible selection seed (default: 42)"
-    )
+    parser.add_argument("--seed", type=int, default=SELECTION_SEED, help="Reproducible selection seed (default: 42)")
     parser.add_argument(
         "--output-dir",
         type=Path,
@@ -1506,10 +1427,7 @@ def main(argv=None):
         )
         write_atomic(
             output / "teacher-metadata.jsonl",
-            "".join(
-                json.dumps(teacher_metadata(r), ensure_ascii=False, sort_keys=True) + "\n"
-                for r in rows
-            ),
+            "".join(json.dumps(teacher_metadata(r), ensure_ascii=False, sort_keys=True) + "\n" for r in rows),
         )
         write_atomic(
             output / "dataset-audit.json",
@@ -1520,9 +1438,7 @@ def main(argv=None):
         print(f"Audit failed: {exc}", file=sys.stderr)
         return 1
     s = report["summary"]
-    print(
-        f"Muestras: {s['total']} | valid: {s['valid']} | suspect: {s['suspect']} | invalid: {s['invalid']}"
-    )
+    print(f"Muestras: {s['total']} | valid: {s['valid']} | suspect: {s['suspect']} | invalid: {s['invalid']}")
     print(
         f"Descubiertas: {selection['discoveredSamples']} | runs: {selection['discoveredRuns']} | excluidas: {selection['excludedSamples']} | runs sin log elegible: {selection['runsWithoutEligibleLog']}"
     )

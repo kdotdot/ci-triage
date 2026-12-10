@@ -7,6 +7,7 @@ requires-python = ">=3.12"
 dependencies = [
     "pydantic>=2.14.4",
     "requests>=2.34.2",
+    "transformers>=5.27.0",
 ]
 
 [project.scripts]
@@ -23,7 +24,7 @@ dev = [
 ]
 
 [tool.ruff]
-line-length = 100
+line-length = 120
 indent-width = 4
 target-version = "py312"
 
@@ -42,3 +43,6 @@ select = [
     "UP",   # Python syntax modernization
     "B",    # Common bugs
 ]
+
+[tool.ruff.lint.per-file-ignores]
+"**/diagnostic_patterns.py" = ["E501"]

@@ -36,9 +36,7 @@ FULL_SHA = re.compile(r"[0-9a-fA-F]{40}")
 
 
 def failed_steps(job):
-    return [
-        step for step in (job.get("steps") or []) if step.get("conclusion") in FAILURE_CONCLUSIONS
-    ]
+    return [step for step in (job.get("steps") or []) if step.get("conclusion") in FAILURE_CONCLUSIONS]
 
 
 def lint_reason(job, listed=None, workflow_id=None):
@@ -166,11 +164,7 @@ def optional(session, directory, name, operation):
     except (requests.RequestException, ValueError, KeyError) as exc:
         response = getattr(exc, "response", None)
         status = response.status_code if response is not None else None
-        if (
-            status == 401
-            or (status == 403 and response.headers.get("X-RateLimit-Remaining") == "0")
-            or status == 429
-        ):
+        if status == 401 or (status == 403 and response.headers.get("X-RateLimit-Remaining") == "0") or status == 429:
             raise
         save_json(
             status_path,
@@ -266,15 +260,11 @@ def temporal_windows(days, windows, until=None):
     return ordered
 
 
-def iter_window_logs(
-    repo, destination, session, created, max_per_run, lint=False, flaky=False, workflow_id=None
-):
+def iter_window_logs(repo, destination, session, created, max_per_run, lint=False, flaky=False, workflow_id=None):
     """Yield each new log, retaining the full metadata for its workflow run."""
     base = f"{API}/repos/{repo}/actions"
     runs_url = (
-        f"{base}/workflows/{quote(str(workflow_id), safe='')}/runs"
-        if workflow_id is not None
-        else f"{base}/runs"
+        f"{base}/workflows/{quote(str(workflow_id), safe='')}/runs" if workflow_id is not None else f"{base}/runs"
     )
     stats = Counter()
     step_names = Counter()
@@ -311,10 +301,7 @@ def iter_window_logs(
             jobs = [job for page in job_pages for job in page["jobs"]]
             attempts.append((number, url, job_pages, jobs))
         failed = [
-            (number, job)
-            for number, _, _, jobs in attempts
-            for job in jobs
-            if job["conclusion"] in FAILURE_CONCLUSIONS
+            (number, job) for number, _, _, jobs in attempts for job in jobs if job["conclusion"] in FAILURE_CONCLUSIONS
         ]
         stats["failed"] += len(failed)
         for _, job in failed:
@@ -328,9 +315,7 @@ def iter_window_logs(
         # Count existing eligible logs (including legacy files) towards the cap.
         # Do not delete or count them as new downloads.
         existing_count = sum(
-            (
-                directory / "attempts" / str(number) / "failed_jobs" / str(job["id"]) / "log.txt"
-            ).exists()
+            (directory / "attempts" / str(number) / "failed_jobs" / str(job["id"]) / "log.txt").exists()
             or (destination / f"{run_id}_{number}_{job['id']}.txt").exists()
             for number, job in failed
         )
@@ -350,9 +335,7 @@ def iter_window_logs(
                     modes.append("flaky")
                 if modes:
                     candidate_modes[(number, job["id"])] = modes
-            failed = [
-                (number, job) for number, job in failed if (number, job["id"]) in candidate_modes
-            ]
+            failed = [(number, job) for number, job in failed if (number, job["id"]) in candidate_modes]
             if not failed:
                 continue
         if lint:
@@ -383,9 +366,7 @@ def iter_window_logs(
             save_json(attempt_dir / "jobs.pages.json", job_pages)
             save_json(attempt_dir / "jobs.json", {"total_count": len(jobs), "jobs": jobs})
         if not (directory / "workflow.yml").exists():
-            optional(
-                session, directory, "workflow", lambda: workflow(session, repo, run, directory)
-            )
+            optional(session, directory, "workflow", lambda: workflow(session, repo, run, directory))
         for number, job in failed:
             job_id = job["id"]
             job_dir = directory / "attempts" / str(number) / "failed_jobs" / str(job_id)
@@ -504,26 +485,18 @@ def download_logs(
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Descarga logs fallidos y metadatos P0/P1 de GitHub Actions."
-    )
+    parser = argparse.ArgumentParser(description="Descarga logs fallidos y metadatos P0/P1 de GitHub Actions.")
     parser.add_argument("repo", help="Repositorio owner/repo")
     parser.add_argument("n", type=int, help="Número de logs nuevos que descargar")
-    parser.add_argument(
-        "--days", type=int, default=90, help="Periodo de muestreo en días (por defecto: 90)"
-    )
-    parser.add_argument(
-        "--windows", type=int, default=6, help="Número de intervalos temporales (por defecto: 6)"
-    )
+    parser.add_argument("--days", type=int, default=90, help="Periodo de muestreo en días (por defecto: 90)")
+    parser.add_argument("--windows", type=int, default=6, help="Número de intervalos temporales (por defecto: 6)")
     parser.add_argument(
         "--max-per-run",
         type=int,
         default=2,
         help="Máximo de logs seleccionados por run, contando los existentes (por defecto: 2)",
     )
-    parser.add_argument(
-        "--until", help="Último día del periodo, inclusive, en UTC (YYYY-MM-DD; por defecto: ahora)"
-    )
+    parser.add_argument("--until", help="Último día del periodo, inclusive, en UTC (YYYY-MM-DD; por defecto: ahora)")
     parser.add_argument(
         "--lint",
         action="store_true",
@@ -534,13 +507,9 @@ def main():
         action="store_true",
         help="Buscar candidatos: step de tests fallido que pasa en un reintento posterior del mismo job y SHA",
     )
-    parser.add_argument(
-        "--workflow", help="ID numérico o nombre de archivo del workflow, p. ej. ci.yml"
-    )
+    parser.add_argument("--workflow", help="ID numérico o nombre de archivo del workflow, p. ej. ci.yml")
     args = parser.parse_args()
-    if args.workflow is not None and not re.fullmatch(
-        r"(?:[1-9]\d*|[A-Za-z0-9_.-]+\.ya?ml)", args.workflow
-    ):
+    if args.workflow is not None and not re.fullmatch(r"(?:[1-9]\d*|[A-Za-z0-9_.-]+\.ya?ml)", args.workflow):
         parser.error("--workflow debe ser un ID numérico o un nombre de archivo .yml/.yaml")
     if not 1 <= args.windows <= args.days:
         parser.error("Se requiere 1 <= --windows <= --days")
@@ -553,9 +522,7 @@ def main():
             datetime.strptime(args.until, "%Y-%m-%d")
         except ValueError:
             parser.error("--until debe ser una fecha válida YYYY-MM-DD")
-    if not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", args.repo) or args.repo.split("/")[
-        1
-    ] in (".", ".."):
+    if not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", args.repo) or args.repo.split("/")[1] in (".", ".."):
         parser.error("El repositorio debe tener formato owner/repo")
     if args.n <= 0:
         parser.error("n debe ser positivo")

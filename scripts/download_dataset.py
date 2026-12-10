@@ -71,9 +71,7 @@ def download(url: str, destination: Path) -> None:
         if exc.code not in (401, 403, 404) or parts.hostname != "github.com" or not match:
             raise
         if shutil.which("gh") is None:
-            raise RuntimeError(
-                "GitHub download denied. For private releases, install gh and authenticate."
-            ) from exc
+            raise RuntimeError("GitHub download denied. For private releases, install gh and authenticate.") from exc
         owner, repo, tag, filename = (unquote(value) for value in match.groups())
         LOGGER.info("Trying authenticated GitHub CLI download")
         subprocess.run(
@@ -119,12 +117,7 @@ def archive_files(archive: tarfile.TarFile, name: str) -> dict[PurePosixPath, ta
     members: dict[PurePosixPath, tarfile.TarInfo] = {}
     for member in archive.getmembers():
         path = PurePosixPath(member.name)
-        if (
-            path.is_absolute()
-            or ".." in path.parts
-            or "\\" in member.name
-            or not (member.isfile() or member.isdir())
-        ):
+        if path.is_absolute() or ".." in path.parts or "\\" in member.name or not (member.isfile() or member.isdir()):
             raise ValueError(f"Unsafe or unsupported archive entry: {member.name!r}")
         if not path.parts:
             if member.isdir():
@@ -200,9 +193,7 @@ def verify_installation(
     if actual != files.keys():
         missing = sorted(str(path) for path in files.keys() - actual)
         extra = sorted(str(path) for path in actual - files.keys())
-        raise ValueError(
-            f"Installed dataset file set differs (missing: {missing[:5]}, extra: {extra[:5]})"
-        )
+        raise ValueError(f"Installed dataset file set differs (missing: {missing[:5]}, extra: {extra[:5]})")
 
     for relative, member in files.items():
         path = destination.joinpath(*relative.parts)

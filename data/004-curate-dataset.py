@@ -85,12 +85,7 @@ def read_jsonl(path, key):
             if not line.strip():
                 continue
             row = json.loads(line)
-            if (
-                not isinstance(row, dict)
-                or not isinstance(row.get(key), str)
-                or not row[key]
-                or row[key] in rows
-            ):
+            if not isinstance(row, dict) or not isinstance(row.get(key), str) or not row[key] or row[key] in rows:
                 raise ValueError(f"{path}:{n}: missing or duplicate {key}")
             rows[row[key]] = row
     return rows
@@ -130,9 +125,7 @@ def validate(record, n):
     cause, action, root, ids = (label[k] for k in ("cause", "action", "rootCause", "evidenceLines"))
     if cause not in CAUSES or action not in ACTIONS:
         raise ValueError("Invalid cause/action")
-    if (action == "retry" and cause not in ("flaky", "infra")) or (
-        action == "local-fix" and cause != "lint"
-    ):
+    if (action == "retry" and cause not in ("flaky", "infra")) or (action == "local-fix" and cause != "lint"):
         raise ValueError("Invalid cause/action combination")
     if root is not None and (not isinstance(root, str) or not root.strip() or len(root) > 500):
         raise ValueError("Invalid rootCause")
@@ -245,8 +238,7 @@ def prepare(root, audit, annotations, include_suspect=False, snapshot=None):
         seen.add(key)
         meta = teacher[sid]["metadata"]
         if not isinstance(meta, dict) or any(
-            k not in meta or meta[k] != row[k]
-            for k in ("repo", "headSha", "jobName", "runAttempt", "conclusion")
+            k not in meta or meta[k] != row[k] for k in ("repo", "headSha", "jobName", "runAttempt", "conclusion")
         ):
             raise ValueError(f"Metadata mismatch: {sid}")
         record = records.get(sid)
@@ -300,8 +292,7 @@ def prepare(root, audit, annotations, include_suspect=False, snapshot=None):
         if len(samples) % 25 == 0:
             print(f"Validated {len(samples)} annotated logs", file=sys.stderr, flush=True)
     excluded.extend(
-        {"sampleId": sid, "reason": "annotation_outside_manifest"}
-        for sid in sorted(records.keys() - rows.keys())
+        {"sampleId": sid, "reason": "annotation_outside_manifest"} for sid in sorted(records.keys() - rows.keys())
     )
     return samples, excluded, {"manifestRows": len(rows), "annotationRecords": len(records)}
 
@@ -466,13 +457,8 @@ def family_rows(samples, groups, scores):
         a = samples[group[0]]
         pair_values = [scores[(x, y)][0] for x, y in combinations(group, 2)]
         # Full SHA of sorted IDs is stable for unchanged membership.
-        fid = hashlib.sha256(
-            json.dumps(group, ensure_ascii=False, separators=(",", ":")).encode()
-        ).hexdigest()
-        members = [
-            {k: v for k, v in samples[s].items() if k not in ("rootTokens", "evidenceTokens")}
-            for s in group
-        ]
+        fid = hashlib.sha256(json.dumps(group, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+        members = [{k: v for k, v in samples[s].items() if k not in ("rootTokens", "evidenceTokens")} for s in group]
         result.append(
             dict(
                 familyId=fid,
@@ -485,11 +471,7 @@ def family_rows(samples, groups, scores):
                 minSimilarity=min(pair_values) if pair_values else None,
                 meanSimilarity=sum(pair_values) / len(pair_values) if pair_values else None,
                 pairSignalModes=dict(
-                    sorted(
-                        Counter(
-                            signal_mode(samples[x], samples[y]) for x, y in combinations(group, 2)
-                        ).items()
-                    )
+                    sorted(Counter(signal_mode(samples[x], samples[y]) for x, y in combinations(group, 2)).items())
                 ),
                 members=members,
             )
@@ -556,9 +538,7 @@ def analyze(
         byReviewStatus=counts(samples, samples, "reviewStatus"),
         byCauseAction=[
             {"cause": c, "action": a, "count": n}
-            for (c, a), n in sorted(
-                Counter((s["cause"], s["action"]) for s in samples.values()).items()
-            )
+            for (c, a), n in sorted(Counter((s["cause"], s["action"]) for s in samples.values()).items())
         ],
         capSimulation=[cap_simulation(samples, groups, c) for c in caps],
         thresholdSensitivity=sensitivity,
@@ -579,9 +559,7 @@ def analyze(
             "No class quotas, no split, no copying or editing logs or annotations.",
         ],
     )
-    report["configuredCapSimulation"] = next(
-        c for c in report["capSimulation"] if c["cap"] == max_per_family
-    )
+    report["configuredCapSimulation"] = next(c for c in report["capSimulation"] if c["cap"] == max_per_family)
     family_ids = {sid: f["familyId"] for f in families for sid in f["sampleIds"]}
     pairs = [
         dict(
@@ -602,15 +580,12 @@ def analyze(
     ]
     above = [p for p in pairs if p["similarity"] >= p["requiredThreshold"]]
     report["aboveThresholdCrossFamilyPairs"] = sum(not p["sameFamily"] for p in above)
-    report["aboveThresholdPairsBySignalMode"] = dict(
-        sorted(Counter(p["signalMode"] for p in above).items())
-    )
+    report["aboveThresholdPairsBySignalMode"] = dict(sorted(Counter(p["signalMode"] for p in above).items()))
     report["aboveThresholdCrossFamilyPairsBySignalMode"] = dict(
         sorted(Counter(p["signalMode"] for p in above if not p["sameFamily"]).items())
     )
     report["familiesUsingSingleSignal"] = sum(
-        any(f["pairSignalModes"].get(k, 0) for k in ("root-only", "evidence-only"))
-        for f in families
+        any(f["pairSignalModes"].get(k, 0) for k in ("root-only", "evidence-only")) for f in families
     )
     return report, families, pairs
 
@@ -719,12 +694,8 @@ def markdown(r):
         )
     if r["mode"] == "materialized":
         out[0] = "# Curación y materialización del dataset"
-        out[5] = (
-            f"Límite aplicado: {r['maxPerFamily']}; semilla de selección: {r['selectionSeed']}."
-        )
-        out[7] = (
-            "Las estadísticas anteriores al apartado de selección describen el conjunto elegible antes de curar."
-        )
+        out[5] = f"Límite aplicado: {r['maxPerFamily']}; semilla de selección: {r['selectionSeed']}."
+        out[7] = "Las estadísticas anteriores al apartado de selección describen el conjunto elegible antes de curar."
         sel = r["selection"]
         ss = sel["summary"]
         out += [
@@ -818,9 +789,7 @@ def check_destination(output):
     # Never overwrite an existing dataset (including an eventual split), or
     # follow a symlink. No history or backup is created by this script.
     if output.is_symlink() or output.exists():
-        raise ValueError(
-            f"Destination already exists: {output}. Remove or move it explicitly before regenerating."
-        )
+        raise ValueError(f"Destination already exists: {output}. Remove or move it explicitly before regenerating.")
     if output.resolve() != output:
         raise ValueError("Destination must not traverse symlinks")
 
@@ -864,15 +833,11 @@ def selection_result(samples, families, pairs, excluded, report):
         retained.update(familyId=fid, sourceSize=f["size"])
         retained_families.append(retained)
         removed.extend(
-            dict(sampleId=sid, reason="family_cap", familyId=fid)
-            for sid in f["sampleIds"]
-            if sid not in ids
+            dict(sampleId=sid, reason="family_cap", familyId=fid) for sid in f["sampleIds"] if sid not in ids
         )
     retained_pairs = [p for p in pairs if p["sampleIdA"] in ids and p["sampleIdB"] in ids]
     above = [p for p in retained_pairs if p["similarity"] >= p["requiredThreshold"]]
-    conflicts = sum(
-        set(counts(samples, chosen[f["familyId"]], "action")) != set(f["actions"]) for f in families
-    )
+    conflicts = sum(set(counts(samples, chosen[f["familyId"]], "action")) != set(f["actions"]) for f in families)
     summary = stats(samples, groups)
     result = dict(
         summary=summary,
@@ -883,9 +848,7 @@ def selection_result(samples, families, pairs, excluded, report):
         byReviewStatus=counts(samples, ids, "reviewStatus"),
         byCauseAction=[
             dict(cause=c, action=a, count=n)
-            for (c, a), n in sorted(
-                Counter((samples[s]["cause"], samples[s]["action"]) for s in ids).items()
-            )
+            for (c, a), n in sorted(Counter((samples[s]["cause"], samples[s]["action"]) for s in ids).items())
         ],
         actionCoverageConflicts=conflicts,
         storedPairs=len(retained_pairs),
@@ -933,9 +896,7 @@ def materialize(root, output, samples, families, pairs, excluded, report, snapsh
         selectionPolicy="per family: maximize action coverage, then human-reviewed count, seeded tie-breaking; strict cap",
     )
     report["limitations"] = [
-        v
-        for v in report["limitations"]
-        if not v.startswith(("The configured selection seed", "No class quotas"))
+        v for v in report["limitations"] if not v.startswith(("The configured selection seed", "No class quotas"))
     ] + [
         "Source analysis statistics describe all eligible samples; selection statistics describe the materialized subset.",
         "No class quotas, no split; copies preserve original log bytes and current annotation records.",
@@ -974,9 +935,7 @@ def materialize(root, output, samples, families, pairs, excluded, report, snapsh
             if i % 25 == 0:
                 print(f"Copied and verified {i}/{len(ids)} logs", file=sys.stderr, flush=True)
         result["logBytes"] = total_bytes
-        result["excludedByReason"] = dict(
-            sorted(Counter(x["reason"] for x in all_excluded).items())
-        )
+        result["excludedByReason"] = dict(sorted(Counter(x["reason"] for x in all_excluded).items()))
         atomic_write(stage / "manifest.jsonl", jsonl(manifests))
         atomic_write(stage / "teacher-metadata.jsonl", jsonl(teachers))
         write_reports(stage, report, retained_families, retained_pairs, all_excluded)
@@ -988,9 +947,7 @@ def materialize(root, output, samples, families, pairs, excluded, report, snapsh
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     mode = p.add_mutually_exclusive_group(required=True)
-    mode.add_argument(
-        "--analyze-only", action="store_true", help="Analyze without selecting or copying samples"
-    )
+    mode.add_argument("--analyze-only", action="store_true", help="Analyze without selecting or copying samples")
     mode.add_argument(
         "--materialize",
         action="store_true",
@@ -1000,9 +957,7 @@ def main(argv=None):
     p.add_argument("--audit-dir", type=Path)
     p.add_argument("--annotations-dir", type=Path)
     p.add_argument("--include-suspect", action="store_true")
-    p.add_argument(
-        "--alpha", type=float, default=DEFAULT_ALPHA, help="Weight of rootCause (default .5)"
-    )
+    p.add_argument("--alpha", type=float, default=DEFAULT_ALPHA, help="Weight of rootCause (default .5)")
     p.add_argument(
         "--threshold",
         type=float,
@@ -1042,8 +997,7 @@ def main(argv=None):
     if not math.isfinite(args.alpha) or not 0 <= args.alpha <= 1:
         p.error("alpha must be in [0,1]")
     if any(
-        not math.isfinite(t) or not 0 < t <= 1
-        for t in [args.threshold, args.single_signal_threshold, *args.thresholds]
+        not math.isfinite(t) or not 0 < t <= 1 for t in [args.threshold, args.single_signal_threshold, *args.thresholds]
     ):
         p.error("thresholds must be in (0,1]")
     root = args.datasets_dir.expanduser().resolve()
@@ -1057,9 +1011,7 @@ def main(argv=None):
         if args.materialize:
             check_destination(destination)
         snapshot = {} if args.materialize else None
-        samples, excluded, source = prepare(
-            root, audit, annotations, args.include_suspect, snapshot
-        )
+        samples, excluded, source = prepare(root, audit, annotations, args.include_suspect, snapshot)
         if not samples:
             raise ValueError("No eligible annotated samples; no report produced")
         print(f"Comparing {len(samples)} eligible samples...", file=sys.stderr, flush=True)
@@ -1075,9 +1027,7 @@ def main(argv=None):
             args.seed,
         )
         if args.materialize:
-            result = materialize(
-                root, destination, samples, families, pairs, excluded, report, snapshot
-            )
+            result = materialize(root, destination, samples, families, pairs, excluded, report, snapshot)
             print(
                 f"Selected: {result['summary']['samples']} | families: {result['summary']['families']} | human-reviewed: {result['summary']['humanReviewed']} | dataset: {destination}"
             )

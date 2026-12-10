@@ -77,9 +77,7 @@ def numbered_log(root, row):
     if not parts or len(parts) != row["lines"]:
         raise ValueError("Invalid original line count")
     lines = [
-        p.removesuffix(b"\r").decode("utf-8")
-        if i < len(parts) - 1 or raw.endswith(b"\n")
-        else p.decode("utf-8")
+        p.removesuffix(b"\r").decode("utf-8") if i < len(parts) - 1 or raw.endswith(b"\n") else p.decode("utf-8")
         for i, p in enumerate(parts)
     ]
     return "\n".join(f"{i} | {line}" for i, line in enumerate(lines, 1)), len(lines)
@@ -91,9 +89,7 @@ def validate(label, n):
     cause, action = label["cause"], label["action"]
     if cause not in CAUSES or action not in ACTIONS:
         raise ValueError("Invalid cause/action")
-    if (action == "retry" and cause not in ("flaky", "infra")) or (
-        action == "local-fix" and cause != "lint"
-    ):
+    if (action == "retry" and cause not in ("flaky", "infra")) or (action == "local-fix" and cause != "lint"):
         raise ValueError("Invalid cause/action combination")
     desc, ids = label["rootCause"], label["evidenceLines"]
     if desc is not None and (not isinstance(desc, str) or not desc.strip() or len(desc) > 500):
@@ -161,9 +157,7 @@ def main():
     output = (args.output_dir or root / "raw_gh_logs/annotations").expanduser().resolve()
     # Never place annotations among originals or overwrite manifests.
     raw_root = (root / "raw_gh_logs").resolve()
-    if output == raw_root or (
-        output.is_relative_to(raw_root) and not output.is_relative_to(raw_root / "annotations")
-    ):
+    if output == raw_root or (output.is_relative_to(raw_root) and not output.is_relative_to(raw_root / "annotations")):
         p.error("Output must be outside raw_gh_logs or within raw_gh_logs/annotations")
     rows = read_jsonl(audit_dir / "manifest.jsonl", "id")
     teacher = read_jsonl(audit_dir / "teacher-metadata.jsonl", "sampleId")
@@ -217,10 +211,7 @@ def main():
                     .replace("<think>", r"\u003cthink>")
                     .replace("</think>", r"\u003c/think>")
                 )
-                if (
-                    args.max_input_bytes
-                    and len(prompt.encode()) + len(payload.encode()) > args.max_input_bytes
-                ):
+                if args.max_input_bytes and len(prompt.encode()) + len(payload.encode()) > args.max_input_bytes:
                     oversized += 1
                     print(f"SKIP oversized: {sid}", flush=True)
                     continue
@@ -232,9 +223,7 @@ def main():
                         "schemaVersion": "1.0",
                         "sampleId": sid,
                         "annotation": label,
-                        "createdAt": datetime.now(timezone.utc)
-                        .isoformat(timespec="seconds")
-                        .replace("+00:00", "Z"),
+                        "createdAt": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
                         "modelName": model,
                         "promptVersion": version,
                         "reviewStatus": "unreviewed",

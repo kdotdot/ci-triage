@@ -16,9 +16,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset-dir", type=Path, help="Default: $DATASETS_DIR/failed_gh_ci")
     parser.add_argument("--split-audit", type=Path, help="Override the split audit JSON path")
-    parser.add_argument(
-        "--output-dir", type=Path, default=Path(__file__).resolve().parent / "figures"
-    )
+    parser.add_argument("--output-dir", type=Path, default=Path(__file__).resolve().parent / "figures")
     args = parser.parse_args()
     if args.split_audit:
         audit_path = args.split_audit.expanduser()
@@ -37,19 +35,13 @@ def main():
         ("cause", "Distribución por causa", "causes.png"),
         ("action", "Distribución por acción", "actions.png"),
     ):
-        rows = sorted(
-            audit["distributions"][key].items(), key=lambda item: (-item[1]["total"], item[0])
-        )
-        if sum(d["total"] for _, d in rows) != n or any(
-            d["train"] + d["eval"] != d["total"] for _, d in rows
-        ):
+        rows = sorted(audit["distributions"][key].items(), key=lambda item: (-item[1]["total"], item[0]))
+        if sum(d["total"] for _, d in rows) != n or any(d["train"] + d["eval"] != d["total"] for _, d in rows):
             raise ValueError(f"Inconsistent totals for {key}")
         labels = [k for k, _ in rows]
         train = [d["train"] for _, d in rows]
         evaluation = [d["eval"] for _, d in rows]
-        fig, ax = plt.subplots(
-            figsize=(7.4, max(2.6, len(rows) * 0.48 + 1.4)), layout="constrained"
-        )
+        fig, ax = plt.subplots(figsize=(7.4, max(2.6, len(rows) * 0.48 + 1.4)), layout="constrained")
         ax.barh(labels, train, label="TRAIN")
         ax.barh(labels, evaluation, left=train, label="EVAL")
         largest = max(d["total"] for _, d in rows)

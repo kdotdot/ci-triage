@@ -45,12 +45,7 @@ def read_jsonl(path, key):
             if not line.strip():
                 continue
             row = json.loads(line)
-            if (
-                not isinstance(row, dict)
-                or not isinstance(row.get(key), str)
-                or not row[key]
-                or row[key] in rows
-            ):
+            if not isinstance(row, dict) or not isinstance(row.get(key), str) or not row[key] or row[key] in rows:
                 raise ValueError(f"{path}:{n}: ID missing or duplicated ({key})")
             rows[row[key]] = row
     return rows
@@ -83,8 +78,7 @@ def read_log(root, row):
     if parts and parts[-1] == b"":
         parts.pop()
     lines = [
-        (p.removesuffix(b"\r") if i < len(parts) - 1 or ends_in_lf else p).decode("utf-8")
-        for i, p in enumerate(parts)
+        (p.removesuffix(b"\r") if i < len(parts) - 1 or ends_in_lf else p).decode("utf-8") for i, p in enumerate(parts)
     ]
     if not lines or len(lines) != row.get("lines"):
         raise ValueError("Número de líneas físicas distinto del manifiesto.")
@@ -99,9 +93,7 @@ def validate_annotation(annotation, n, meta):
         "evidenceLines",
     }:
         raise ValueError("Se requieren exactamente los cuatro campos de FailureAnnotation.")
-    cause, action, root, evidence = (
-        annotation[k] for k in ("cause", "action", "rootCause", "evidenceLines")
-    )
+    cause, action, root, evidence = (annotation[k] for k in ("cause", "action", "rootCause", "evidenceLines"))
     if cause not in CAUSES or action not in ACTIONS:
         raise ValueError("Selecciona cause y action.")
     if root is not None and (not isinstance(root, str) or not root.strip() or len(root) > 500):
@@ -161,9 +153,7 @@ class Dataset:
             ):
                 raise ValueError(f"Metadatos inconsistentes: {sid}")
         allowed = {"valid", "suspect"} if include_suspect else {"valid"}
-        self.rows = {
-            sid: row for sid, row in rows.items() if row.get("validationStatus") in allowed
-        }
+        self.rows = {sid: row for sid, row in rows.items() if row.get("validationStatus") in allowed}
         self.teacher = teacher
         self.ids = sorted(self.rows)
         random.Random(seed).shuffle(self.ids)
@@ -173,11 +163,7 @@ class Dataset:
         self.backup_dir = output / ".teacher-originals"
         for path in sorted(output.glob("*.json")):
             obj = json.loads(path.read_text(encoding="utf-8"))
-            if (
-                not isinstance(obj, dict)
-                or not isinstance(obj.get("sampleId"), str)
-                or obj["sampleId"] in self.records
-            ):
+            if not isinstance(obj, dict) or not isinstance(obj.get("sampleId"), str) or obj["sampleId"] in self.records:
                 raise ValueError(f"Anotación existente inválida o duplicada: {path}")
             self.records[obj["sampleId"]] = path
 
@@ -213,9 +199,7 @@ class Dataset:
         if not isinstance(obj.get("annotation"), dict):
             raise ValueError(f"FailureAnnotation no es un objeto: {sid}")
         # Old reviews without a saved baseline are readable, but not editable.
-        locked = (
-            obj["reviewStatus"] != "unreviewed" and not record_path(self.backup_dir, sid).is_file()
-        )
+        locked = obj["reviewStatus"] != "unreviewed" and not record_path(self.backup_dir, sid).is_file()
         return obj, digest(raw), locked
 
     def original(self, sid, record):
@@ -227,8 +211,7 @@ class Dataset:
             original.get("sampleId") != sid
             or original.get("reviewStatus") != "unreviewed"
             or any(
-                original.get(k) != record.get(k)
-                for k in ("schemaVersion", "createdAt", "modelName", "promptVersion")
+                original.get(k) != record.get(k) for k in ("schemaVersion", "createdAt", "modelName", "promptVersion")
             )
         ):
             raise ValueError("Copia original incompatible con el registro activo.")
@@ -305,9 +288,7 @@ class Dataset:
             os.startfile(str(path))
         else:
             opener = "open" if sys.platform == "darwin" else "xdg-open"
-            subprocess.Popen(
-                [opener, str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL
-            )
+            subprocess.Popen([opener, str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
         return {"requested": True}
 
     def preprocessing_output(self, sid):
@@ -567,11 +548,7 @@ def handler_factory(dataset, token):
                         raise ValueError("Invalid request size")
                     data = json.loads(self.rfile.read(size))
                     if route == "open-log":
-                        if (
-                            not isinstance(data, dict)
-                            or set(data) != {"id"}
-                            or not isinstance(data["id"], str)
-                        ):
+                        if not isinstance(data, dict) or set(data) != {"id"} or not isinstance(data["id"], str):
                             raise ValueError("Invalid open-log request")
                         result = dataset.open_original_log(data["id"])
                     else:
@@ -582,9 +559,7 @@ def handler_factory(dataset, token):
                             "reject",
                         }:
                             raise ValueError("Invalid save request")
-                        result = dataset.save(
-                            data["id"], data["annotation"], data["revision"], data["reject"]
-                        )
+                        result = dataset.save(data["id"], data["annotation"], data["revision"], data["reject"])
                 elif route == "init":
                     result = {"samples": dataset.listing()}
                 elif route == "sample":
@@ -597,9 +572,7 @@ def handler_factory(dataset, token):
                     direction = param("direction", "next")
                     if direction not in ("next", "prev"):
                         raise ValueError("Invalid search direction")
-                    result = dataset.search(
-                        param("id"), param("q"), int(param("start", "1")), direction
-                    )
+                    result = dataset.search(param("id"), param("q"), int(param("start", "1")), direction)
                 else:
                     self.send_data(404, {"error": "Not found"})
                     return

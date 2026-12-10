@@ -54,14 +54,10 @@ def validate_run_selection(rows):
     for sid, row in rows.items():
         repo, run_id = row.get("repo"), row.get("runId")
         if not isinstance(repo, str) or not repo.strip() or type(run_id) is not int or run_id <= 0:
-            raise ValueError(
-                f"{sid}: missing/invalid repo or runId; check/rematerialize curated dataset"
-            )
+            raise ValueError(f"{sid}: missing/invalid repo or runId; check/rematerialize curated dataset")
         for field in ("runAttempt", "jobId"):
             if type(row.get(field)) is not int or row[field] <= 0:
-                raise ValueError(
-                    f"{sid}: missing/invalid {field}; check/rematerialize curated dataset"
-                )
+                raise ValueError(f"{sid}: missing/invalid {field}; check/rematerialize curated dataset")
         key = (repo.lower(), run_id)
         if key in seen:
             raise ValueError(
@@ -113,9 +109,7 @@ def validate_row(row, root):
         if not positive_int(row.get(key)):
             raise ValueError(f"{sid}: missing/invalid {key}")
     if not isinstance(row.get("headSha"), str) or not SHA.fullmatch(row["headSha"]):
-        raise ValueError(
-            f"{sid}: missing/invalid full headSha; fix curated dataset before splitting"
-        )
+        raise ValueError(f"{sid}: missing/invalid full headSha; fix curated dataset before splitting")
     if not isinstance(row.get("sha256"), str) or not DIGEST.fullmatch(row["sha256"]):
         raise ValueError(f"{sid}: missing/invalid raw SHA-256")
     if not isinstance(row.get("rawPath"), str):
@@ -212,11 +206,7 @@ def family_labels(rows, families):
                 or family["cause"] != member["cause"]
             ):
                 raise ValueError(f"{sid}: inconsistent family repo/cause")
-            if (
-                member["cause"] not in CAUSES
-                or member["action"] not in ACTIONS
-                or member["reviewStatus"] not in REVIEW
-            ):
+            if member["cause"] not in CAUSES or member["action"] not in ACTIONS or member["reviewStatus"] not in REVIEW:
                 raise ValueError(f"{sid}: invalid labels/review status")
             labels[sid] = member
     if set(labels) != set(rows):
@@ -232,9 +222,7 @@ def load_annotations(root, rows, labels):
         rec = json.loads(raw)
         ann = rec["annotation"]
         if rec["sampleId"] != sid or rec["reviewStatus"] != labels[sid]["reviewStatus"]:
-            raise ValueError(
-                f"{sid}: annotation/family identity or review status mismatch; rematerialize"
-            )
+            raise ValueError(f"{sid}: annotation/family identity or review status mismatch; rematerialize")
         for key in ("cause", "action", "rootCause", "evidenceLines"):
             if ann[key] != labels[sid][key]:
                 raise ValueError(f"{sid}: annotation/family mismatch ({key}); rematerialize")
@@ -278,9 +266,7 @@ def admitted_pairs(rows, pairs, audit):
             raise ValueError(f"Invalid signal mode: {mode}")
         required = general if mode == "both" else max(general, single)
         score = pair["similarity"]
-        if not 0 <= score <= 1 or not math.isclose(
-            pair["requiredThreshold"], required, rel_tol=0, abs_tol=1e-12
-        ):
+        if not 0 <= score <= 1 or not math.isclose(pair["requiredThreshold"], required, rel_tol=0, abs_tol=1e-12):
             raise ValueError(f"Invalid similarity or threshold: {key}")
         same = rows[a]["familyId"] == rows[b]["familyId"]
         if (
@@ -293,10 +279,7 @@ def admitted_pairs(rows, pairs, audit):
             accepted.append(pair)
         elif same:
             raise ValueError(f"Within-family pair below threshold: {key}")
-    if (
-        sum(not p["sameFamily"] for p in accepted)
-        != audit["selection"]["aboveThresholdCrossFamilyPairs"]
-    ):
+    if sum(not p["sameFamily"] for p in accepted) != audit["selection"]["aboveThresholdCrossFamilyPairs"]:
         raise ValueError("Cross-family pair count disagrees with curation audit")
     return sorted(accepted, key=lambda p: (p["sampleIdA"], p["sampleIdB"]))
 
@@ -377,21 +360,15 @@ def assign_groups(groups, rows, labels, train_percent, seed, protected=()):
     if len(groups) < 2:
         raise ValueError("Fewer than two leakage components: cannot split")
     if set(protected) - set(rows):
-        raise ValueError(
-            "Protected IDs not in curated manifest; map excluded samples to retained related IDs first"
-        )
+        raise ValueError("Protected IDs not in curated manifest; map excluded samples to retained related IDs first")
     protected_groups = {g for g, ids in groups.items() if set(ids).intersection(protected)}
     if len(protected_groups) == len(groups):
         raise ValueError("All components protected in TRAIN; no EVAL possible")
-    hist = {
-        g: Counter(k for sid in ids for k in strata(rows[sid], labels[sid]))
-        for g, ids in groups.items()
-    }
+    hist = {g: Counter(k for sid in ids for k in strata(rows[sid], labels[sid])) for g, ids in groups.items()}
     totals = sum(hist.values(), Counter())
     dim_sizes = Counter(k[0] for k in totals)
     targets = {
-        k: {"train": n * train_percent / 100, "eval": n * (100 - train_percent) / 100}
-        for k, n in totals.items()
+        k: {"train": n * train_percent / 100, "eval": n * (100 - train_percent) / 100} for k, n in totals.items()
     }
     weights = {k: WEIGHTS[k[0]] / dim_sizes[k[0]] for k in totals}
     # Coverage is soft: never break a component to get a missing rare class.
@@ -410,15 +387,10 @@ def assign_groups(groups, rows, labels, train_percent, seed, protected=()):
     order.sort(key=lambda g: -len(groups[g]))
 
     def error(k, p, n):
-        return weights[k] * (
-            ((n - targets[k][p]) / totals[k]) ** 2 + (1.0 if k in coverage and n == 0 else 0)
-        )
+        return weights[k] * (((n - targets[k][p]) / totals[k]) ** 2 + (1.0 if k in coverage and n == 0 else 0))
 
     def delta(g, p, sign=1):
-        return sum(
-            error(k, p, counts[p][k] + sign * n) - error(k, p, counts[p][k])
-            for k, n in hist[g].items()
-        )
+        return sum(error(k, p, counts[p][k] + sign * n) - error(k, p, counts[p][k]) for k, n in hist[g].items())
 
     def add(g, p):
         assigned[p].add(g)
@@ -448,17 +420,11 @@ def assign_groups(groups, rows, labels, train_percent, seed, protected=()):
         if not changed:
             break
     membership = {sid: p for p in PARTS for g in assigned[p] for sid in groups[g]}
-    if (
-        set(membership) != set(rows)
-        or not all(assigned.values())
-        or any(membership[s] != "train" for s in protected)
-    ):
+    if set(membership) != set(rows) or not all(assigned.values()) or any(membership[s] != "train" for s in protected):
         raise RuntimeError("Invalid assignment")
     distributions = {dim: {} for dim in WEIGHTS}
     for k, n in sorted(totals.items()):
-        distributions[k[0]][k[1]] = dict(
-            total=n, target=targets[k], **{p: counts[p][k] for p in PARTS}
-        )
+        distributions[k[0]][k[1]] = dict(total=n, target=targets[k], **{p: counts[p][k] for p in PARTS})
     return membership, assigned, distributions, protected_groups
 
 
@@ -504,14 +470,10 @@ def summarize(
         for k, d in entries.items():
             if dim != "total" and (not d["train"] or not d["eval"]):
                 warnings.append(
-                    f"{dim}/{k}: absent in "
-                    + ("TRAIN" if not d["train"] else "EVAL")
-                    + "; groups respected."
+                    f"{dim}/{k}: absent in " + ("TRAIN" if not d["train"] else "EVAL") + "; groups respected."
                 )
     if not protected:
-        warnings.append(
-            "No protected TRAIN IDs supplied. Prior development exposure is not checked."
-        )
+        warnings.append("No protected TRAIN IDs supplied. Prior development exposure is not checked.")
     warnings.append(
         "PR associations are not retained in the curated manifest; no PR grouping is performed. No raw-data dependency."
     )
@@ -519,9 +481,7 @@ def summarize(
     for p in PARTS:
         ids = [sid for sid in sorted(rows) if membership[sid] == p]
         real = sum(labels[s]["cause"] in REAL for s in ids)
-        reviewed_real = sum(
-            labels[s]["cause"] in REAL and labels[s]["reviewStatus"] != "unreviewed" for s in ids
-        )
+        reviewed_real = sum(labels[s]["cause"] in REAL and labels[s]["reviewStatus"] != "unreviewed" for s in ids)
         split_stats[p] = dict(
             samples=len(ids),
             groups=len(assigned[p]),
@@ -549,9 +509,7 @@ def summarize(
         groupSizeHistogram=dict(sorted(Counter(map(len, groups.values())).items())),
         relations=relations,
         prCoverage={"not_materialized": len(rows)},
-        fingerprint=dict(
-            algorithm="sha256", raw=True, normalized=True, approximateSimilarity=False
-        ),
+        fingerprint=dict(algorithm="sha256", raw=True, normalized=True, approximateSimilarity=False),
         curationPairPolicy="all retained cross-family pairs satisfying their recorded curation threshold",
         stratificationWeights=WEIGHTS,
         missingLabelCoveragePenalty=1.0,
@@ -596,9 +554,7 @@ def report_markdown(report):
             "|---|---:|---:|---:|---:|",
         ]
         for k, d in report["distributions"][dim].items():
-            out.append(
-                f"| {k} | {d['total']} | {d['train']} | {d['eval']} | {d['target']['eval']:.2f} |"
-            )
+            out.append(f"| {k} | {d['total']} | {d['train']} | {d['eval']} | {d['target']['eval']:.2f} |")
     out += ["", "## Relaciones de leakage", "", "| Relación | Enlaces |", "|---|---:|"]
     out += [f"| {k} | {v} |" for k, v in sorted(report["relations"].items())]
     out += [
@@ -647,9 +603,7 @@ def main(argv=None):
     temp = None
     try:
         if dataset.resolve() != dataset or output.exists() or output.is_symlink():
-            raise ValueError(
-                "Curated directory must not be a symlink; frozen splits must not exist"
-            )
+            raise ValueError("Curated directory must not be a symlink; frozen splits must not exist")
         source_hashes = {k: sha_file(p) for k, p in paths.items()}
         rows = read_jsonl(paths["manifest.jsonl"], "id")
         teacher = read_jsonl(paths["teacher-metadata.jsonl"], "sampleId")
@@ -674,9 +628,7 @@ def main(argv=None):
         if args.protected_train_ids:
             protected = {
                 line.strip()
-                for line in args.protected_train_ids.expanduser()
-                .read_text(encoding="utf-8")
-                .splitlines()
+                for line in args.protected_train_ids.expanduser().read_text(encoding="utf-8").splitlines()
                 if line.strip() and not line.lstrip().startswith("#")
             }
         normalized = {}
@@ -716,10 +668,7 @@ def main(argv=None):
             write_jsonl(temp / f"{p}_teacher_metadata.jsonl", (teacher[s] for s in ids))
         write_jsonl(
             temp / "split-groups.jsonl",
-            (
-                dict(groupId=g, split=membership[ids[0]], sampleIds=ids)
-                for g, ids in sorted(groups.items())
-            ),
+            (dict(groupId=g, split=membership[ids[0]], sampleIds=ids) for g, ids in sorted(groups.items())),
         )
         write_jsonl(temp / "split-relations.jsonl", edges)
         report["outputHashes"] = {p.name: sha_file(p) for p in sorted(temp.glob("*.jsonl"))}
@@ -737,9 +686,7 @@ def main(argv=None):
         temp.rename(output)
         temp = None
         for p, d in report["splits"].items():
-            print(
-                f"{p.upper()}: {d['samples']} samples ({d['actualPercent']:.2f}%), {d['groups']} groups"
-            )
+            print(f"{p.upper()}: {d['samples']} samples ({d['actualPercent']:.2f}%), {d['groups']} groups")
         for warning in report["warnings"]:
             print(f"WARNING: {warning}", file=sys.stderr)
         print(f"Frozen split: {output}")
