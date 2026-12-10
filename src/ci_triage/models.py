@@ -100,11 +100,18 @@ class CompressedLog(BaseModel):
     selected_blocks: list[CompressionBlock]
     processed_log: ProcessedLog
 
-    @property
     def get_original_lines(self) -> list[LogLine]:
         lines = self.raw_log.splitlines()
         indices = {i for block in self.selected_blocks for i in range(block.start, block.end + 1)}
         return [LogLine(line_number=i, content=lines[i - 1]) for i in sorted(indices)]
+
+    def render(self) -> str:
+        res = ""
+        for b in self.selected_blocks:
+            res += self.processed_log.render(b.start, b.end)
+
+    def get_n_tokens(self) -> str:
+        return sum([b.n_tokens for b in self.selected_blocks])
 
 
 # DIAGNOSIS
