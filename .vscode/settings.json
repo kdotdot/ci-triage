@@ -1,0 +1,25 @@
+// {
+//     "python-envs.defaultEnvManager": "ms-python.python:conda",
+//     "python-envs.defaultPackageManager": "ms-python.python:conda"
+// }
+{
+    "[python]": {
+        "editor.defaultFormatter": "charliermarsh.ruff",
+        "editor.formatOnSave": true,
+        "editor.formatOnSaveMode": "file",
+        "editor.tabSize": 4,
+        "editor.insertSpaces": true,
+        "editor.detectIndentation": false,
+        "editor.rulers": [100],
+        "editor.codeActionsOnSave": {
+            "source.organizeImports.ruff": "explicit",
+            "source.fixAll.ruff": "explicit"
+        }
+    },
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv",
+    "ruff.importStrategy": "fromEnvironment",
+    "files.trimTrailingWhitespace": true,
+    "files.insertFinalNewline": true,
+    "python-envs.defaultEnvManager": "ms-python.python:conda",
+    "python-envs.defaultPackageManager": "ms-python.python:conda"
+}

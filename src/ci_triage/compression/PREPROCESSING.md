@@ -291,9 +291,7 @@ El ejemplo de ejecución del módulo instancia `AutoTokenizer` una vez desde:
 
 ```python
 model_path = Path(os.environ["MODELS_DIR"]).expanduser() / "Qwen/Qwen3-1.7B"
-tokenizer = AutoTokenizer.from_pretrained(
-    model_path, local_files_only=True, use_fast=True
-)
+tokenizer = AutoTokenizer.from_pretrained(model_path, local_files_only=True, use_fast=True)
 ```
 
 Todos los recuentos emplean `add_special_tokens=False`. No se cargan los pesos del modelo. El tokenizador debe coincidir con el del modelo que recibe el log. La comprobación de tokens del prompt total es responsabilidad de la etapa de inferencia.

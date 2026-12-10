@@ -2,10 +2,12 @@
 
 CONFIG ?= rules
 PYTHON := uv run --no-sync python
+PYTEST := $(PYTHON) -m pytest
 
 .PHONY: help setup deps data models serve test eval \
         eval-dev check verify deps-client build-client \
-		test-client check-client
+		test-client check-client test-unit test-integration \
+		test-coverage format format-check lint lint-fix
 
 help:
 	@echo "make setup    Install dependencies and assets"
@@ -38,7 +40,7 @@ serve:
 test:
 	uv run --no-sync pytest
 	$(MAKE) test-client
-
+	$(MAKE) test-unit
 
 eval: verify
 	$(PYTHON) -m evaluation.runner --split eval
@@ -61,3 +63,29 @@ test-client:
 
 check-client:
 	npm --prefix client run typecheck
+
+test-unit:
+	$(PYTEST) tests/unit/ -v
+
+test-integration:
+	$(PYTEST) tests/integration/ -v
+
+test-coverage:
+	$(PYTEST) tests/unit/ \
+		--cov=ci_triage \
+		--cov-report=term-missing \
+		--cov-report=html
+
+format:
+	uv run --no-sync ruff format .
+
+format-check:
+	uv run --no-sync ruff format --check .
+
+lint:
+	uv run --no-sync ruff check .
+
+lint-fix:
+	uv run --no-sync ruff check --fix .
+
+check: format-check lint

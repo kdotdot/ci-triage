@@ -29,9 +29,7 @@ def sha256(path: Path) -> str:
 def verify_checksum(path: Path, expected: str) -> None:
     actual = sha256(path)
     if actual != expected:
-        raise ValueError(
-            f"SHA-256 mismatch for {path}\nExpected: {expected}\nActual:   {actual}"
-        )
+        raise ValueError(f"SHA-256 mismatch for {path}\nExpected: {expected}\nActual:   {actual}")
 
 
 def load_config() -> dict[str, str]:
@@ -73,12 +71,26 @@ def download(url: str, destination: Path) -> None:
         if exc.code not in (401, 403, 404) or parts.hostname != "github.com" or not match:
             raise
         if shutil.which("gh") is None:
-            raise RuntimeError("GitHub download denied. For private releases, install gh and authenticate.") from exc
+            raise RuntimeError(
+                "GitHub download denied. For private releases, install gh and authenticate."
+            ) from exc
         owner, repo, tag, filename = (unquote(value) for value in match.groups())
         LOGGER.info("Trying authenticated GitHub CLI download")
         subprocess.run(
-            ["gh", "release", "download", "--repo", f"{owner}/{repo}",
-             "--pattern", filename, "--output", str(destination), "--clobber", "--", tag],
+            [
+                "gh",
+                "release",
+                "download",
+                "--repo",
+                f"{owner}/{repo}",
+                "--pattern",
+                filename,
+                "--output",
+                str(destination),
+                "--clobber",
+                "--",
+                tag,
+            ],
             check=True,
         )
 
@@ -102,9 +114,7 @@ def ensure_archive(config: dict[str, str], archive: Path) -> None:
         partial.rename(archive)
 
 
-def archive_files(
-    archive: tarfile.TarFile, name: str
-) -> dict[PurePosixPath, tarfile.TarInfo]:
+def archive_files(archive: tarfile.TarFile, name: str) -> dict[PurePosixPath, tarfile.TarInfo]:
     """Accept a single named root or a flat archive of regular files/directories."""
     members: dict[PurePosixPath, tarfile.TarInfo] = {}
     for member in archive.getmembers():
@@ -138,8 +148,14 @@ def archive_files(
         if any(parent in files for parent in path.parents):
             raise ValueError(f"Archive contains conflicting file paths: {path}")
 
-    required = {"manifest.jsonl", "teacher-metadata.jsonl", "families.jsonl",
-                "pair-scores.jsonl", "curation-audit.json", "splits/split-audit.json"}
+    required = {
+        "manifest.jsonl",
+        "teacher-metadata.jsonl",
+        "families.jsonl",
+        "pair-scores.jsonl",
+        "curation-audit.json",
+        "splits/split-audit.json",
+    }
     missing = required - {path.as_posix() for path in files}
     if missing:
         raise ValueError(f"Missing dataset files: {', '.join(sorted(missing))}")
@@ -184,7 +200,9 @@ def verify_installation(
     if actual != files.keys():
         missing = sorted(str(path) for path in files.keys() - actual)
         extra = sorted(str(path) for path in actual - files.keys())
-        raise ValueError(f"Installed dataset file set differs (missing: {missing[:5]}, extra: {extra[:5]})")
+        raise ValueError(
+            f"Installed dataset file set differs (missing: {missing[:5]}, extra: {extra[:5]})"
+        )
 
     for relative, member in files.items():
         path = destination.joinpath(*relative.parts)
@@ -214,7 +232,9 @@ def install(config: dict[str, str]) -> Path:
             try:
                 verify_installation(archive, files, destination)
             except ValueError as exc:
-                raise ValueError(f"{exc}\nExisting dataset left unchanged. Move it aside and rerun if you want to install the pinned version.") from exc
+                raise ValueError(
+                    f"{exc}\nExisting dataset left unchanged. Move it aside and rerun if you want to install the pinned version."
+                ) from exc
         else:
             LOGGER.info("Extracting dataset: %s", destination)
             with tempfile.TemporaryDirectory(prefix=".dataset-extract-", dir=DATASETS_DIR) as tmp:
@@ -232,8 +252,17 @@ def main() -> int:
     try:
         config = load_config()
         destination = install(config)
-    except (OSError, ValueError, KeyError, TypeError, RuntimeError, tarfile.TarError,
-            URLError, subprocess.CalledProcessError, EOFError) as exc:
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        RuntimeError,
+        tarfile.TarError,
+        URLError,
+        subprocess.CalledProcessError,
+        EOFError,
+    ) as exc:
         LOGGER.error("%s", exc)
         return 1
     LOGGER.info("Dataset %s v%s ready at %s", config["name"], config["version"], destination)
