@@ -1,8 +1,11 @@
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from .contracts import Cause
 
 # COMPRESSION
 
@@ -117,11 +120,20 @@ class CompressedLog(BaseModel):
 # DIAGNOSIS
 
 
-# class Diagnosis(BaseModel):
-#     cause: Cause
-#     confidence: float = Field(ge=0.0, le=1.0)
-#     evidence: list[int] = Field(default_factory=list)
-#     rootCause: str | None = None
+class Diagnosis(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    cause: Cause
+    confidence: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    evidence_lines: list[Annotated[int, Field(ge=1)]] = Field(default_factory=list, max_length=20)
+    root_cause: str | None = None
+
+    @field_validator("evidence_lines")
+    @classmethod
+    def validate_evidence_lines(cls, lines: list[int]) -> list[int]:
+        if lines != sorted(set(lines)):
+            raise ValueError("Evidence lines must be unique and sorted")
+        return lines
 
 
 # DECISION

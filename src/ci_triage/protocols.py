@@ -2,7 +2,8 @@ from abc import abstractmethod
 from collections.abc import Sequence
 from typing import Protocol
 
-from .models import CompressedLog, RawLog
+from .contracts import Action, PreviousAttempt
+from .models import CompressedLog, Diagnosis, RawLog
 
 
 class Tokenizer(Protocol):
@@ -15,18 +16,20 @@ class Tokenizer(Protocol):
 
 class Compressor(Protocol):
     @abstractmethod
-    def compress_log(self, log: RawLog, tokenizer: Tokenizer, max_tokens: int) -> CompressedLog: ...
+    def compress_log(self, log: RawLog, tokenizer: Tokenizer, max_tokens: int = 4096) -> CompressedLog: ...
 
 
-# class Classifier(Protocol):
-#     def classify(
-#         self,
-#         log: CompressedLog,
-#     ) -> Diagnosis: ...
+class Classifier(Protocol):
+    @abstractmethod
+    def classify(self, log: CompressedLog) -> Diagnosis: ...
 
 
-# class DecisionPolicy(Protocol):
-#     def should_escalate(
-#         self,
-#         diagnosis: Diagnosis,
-#     ) -> bool: ...
+class DecisionPolicy(Protocol):
+    @abstractmethod
+    def decide(
+        self,
+        diagnosis: Diagnosis,
+        *,
+        head_sha: str,
+        previous_attempts: Sequence[PreviousAttempt],
+    ) -> Action: ...
