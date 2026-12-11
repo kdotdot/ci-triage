@@ -1,7 +1,7 @@
 from time import perf_counter
 
 from .contracts import EvidenceLine, ModelInfo, TriageRequest, TriageResult
-from .protocols import Classifier, Compressor, DecisionPolicy, Tokenizer
+from .protocols import Classifier, Compressor, DecisionPolicy, Tokenizer, compression_settings
 
 
 class TriagePipeline:
@@ -28,10 +28,11 @@ class TriagePipeline:
     def run(self, request: TriageRequest) -> TriageResult:
         start = perf_counter()
 
+        tokenizer, budget = compression_settings(self.classifier, self.tokenizer, self.max_tokens)
         compressed = self.compressor.compress_log(
             request.log,
-            self.tokenizer,
-            self.max_tokens,
+            tokenizer,
+            budget,
         )
 
         diagnosis = self.classifier.classify(compressed)

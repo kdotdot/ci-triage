@@ -33,3 +33,9 @@ class DecisionPolicy(Protocol):
         head_sha: str,
         previous_attempts: Sequence[PreviousAttempt],
     ) -> Action: ...
+
+
+def compression_settings(diagnoser, tokenizer, max_tokens):
+    """Diagnosers may reserve context and supply their own vocabulary."""
+    configure = getattr(diagnoser, "compression_settings", None)
+    return configure(tokenizer, max_tokens) if configure else (tokenizer, max_tokens)

@@ -1,0 +1,7 @@
+# Training/export environment; install the CUDA torch build appropriate to your machine.
+torch
+transformers
+peft
+accelerate
+safetensors
+llama-cpp-python

@@ -12,7 +12,7 @@ from ..contracts import Cause
 from ..models import CompressedLog, Diagnosis, LogLine
 from ..paths import MODELS_DIR
 from ..protocols import Classifier
-from .qwen_prompt import prompt_tokens, render_lines
+from .qwen_prompt import compression_settings, prompt_tokens, render_lines
 
 LOGGER = logging.getLogger(__name__)
 
@@ -30,7 +30,6 @@ class LlamaCppDiagnoser(Classifier):
         max_tokens: int = 192,
         n_gpu_layers: int = 0,
         n_threads: int | None = None,
-        predict_confidence: bool = True,
     ) -> None:
         from llama_cpp import Llama, LlamaGrammar
 
@@ -47,14 +46,15 @@ class LlamaCppDiagnoser(Classifier):
         self.n_ctx = n_ctx
         self.max_tokens = max_tokens
         self._lock = Lock()
-        self.predict_confidence = predict_confidence
 
         schema = Diagnosis.model_json_schema()
-        if not self.predict_confidence:
-            schema["properties"].pop("confidence")
+        schema["properties"].pop("confidence")
         schema["required"] = list(schema["properties"])
         schema["additionalProperties"] = False
         self.grammar = LlamaGrammar.from_json_schema(json.dumps(schema), verbose=False)
+
+    def compression_settings(self, tokenizer, max_tokens):
+        return compression_settings(self.model, self.n_ctx, self.max_tokens, max_tokens)
 
     @override
     def classify(self, log: CompressedLog) -> Diagnosis:
@@ -85,14 +85,11 @@ class LlamaCppDiagnoser(Classifier):
 
         try:
             raw = result["choices"][0]["text"]
-            if self.predict_confidence:
-                diagnosis = Diagnosis.model_validate_json(raw)
-            else:
-                payload = json.loads(raw)
-                if not isinstance(payload, dict) or "confidence" in payload:
-                    return self._unknown()
-                # Placeholder only: not a calibrated probability or retry authorization.
-                diagnosis = Diagnosis.model_validate({**payload, "confidence": 0.0})
+            payload = json.loads(raw)
+            if not isinstance(payload, dict) or "confidence" in payload:
+                return self._unknown()
+            # PoC constant; confidence estimation is future work.
+            diagnosis = Diagnosis.model_validate({**payload, "confidence": 1.0})
         except (ValidationError, json.JSONDecodeError):
             LOGGER.warning("Model returned an invalid diagnosis")
             return self._unknown()
@@ -107,8 +104,8 @@ class LlamaCppDiagnoser(Classifier):
         return diagnosis
 
     def _prompt_tokens(self, text: str) -> list[int]:
-        return prompt_tokens(self.model, text, predict_confidence=self.predict_confidence)
+        return prompt_tokens(self.model, text)
 
     @staticmethod
     def _unknown() -> Diagnosis:
-        return Diagnosis(cause=Cause.UNKNOWN, confidence=0.0)
+        return Diagnosis(cause=Cause.UNKNOWN, confidence=1.0)

@@ -2,11 +2,16 @@
 
 from time import perf_counter
 
+from ci_triage.protocols import compression_settings
+
 from . import compression
 from .common import validate_diagnosis
 
 
 def evaluate(request, *, diagnoser, **components):
+    components["tokenizer"], components["max_tokens"] = compression_settings(
+        diagnoser, components["tokenizer"], components["max_tokens"]
+    )
     outcome = compression.evaluate(request, **components)
     start = perf_counter()
     prediction = diagnoser.classify(outcome.compressed)

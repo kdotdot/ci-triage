@@ -402,3 +402,7 @@ Considerar implementacion en Rust. Stronger types and improved speed. Se usa Pyt
 Una arquitectura discriminativa con dos cabezas (Cause y Action) sería una alternativa experimental interesante.
 
 - optimización de hiperparámetros en el fine-tuning
+
+La confianza del modelo local siempre es 1.0. Estudiar como producir valores de confianza.
+
+Separar datos de evaluacion (no test) para el fine-tuning en lugar de utilizar 3 epochs independientemente de lo que ocurra...
