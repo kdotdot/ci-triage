@@ -139,6 +139,7 @@ class RuleBasedDiagnoser(Classifier):
             confidence=score,
             evidence_lines=self._evidence(winner),
             root_cause=root_cause,
+            proposed_action=None,
         )
 
     @staticmethod

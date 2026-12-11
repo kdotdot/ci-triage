@@ -6,9 +6,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .contracts import (
-    Cause,
-)
+from .contracts import Action, Cause
 
 # COMPRESSION
 
@@ -72,35 +70,6 @@ class CompressionBlock:
         return self.relevance / max(1, self.n_tokens) ** alpha
 
 
-class CompressionMetrics(BaseModel):
-    model_config = ConfigDict(frozen=True)
-    # Absolute metrics
-    raw_tokens: int = Field(ge=0)
-    processed_tokens: int = Field(ge=0)
-    raw_lines: int = Field(ge=0)
-    processed_lines: int = Field(ge=0)
-    raw_chars: int = Field(ge=0)
-    processed_chars: int = Field(ge=0)
-
-    # Token compression
-    compression_ratio: float | None
-    token_reduction_rate: float | None
-    token_retention_rate: float | None
-
-    # Line compression
-    line_reduction_rate: float | None
-    line_retention_rate: float | None
-
-    # Character compression
-    character_reduction_rate: float | None
-
-    # Token budget
-    max_tokens: int = Field(gt=0)
-    budget_utilization: float = Field(ge=0)
-    remaining_tokens: int
-    within_budget: bool
-
-
 class CompressedLog(BaseModel):
     raw_log: RawLog
     selected_blocks: list[CompressionBlock]
@@ -144,6 +113,8 @@ class Diagnosis(BaseModel):
     confidence: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
     evidence_lines: list[Annotated[int, Field(ge=1)]] = Field(default_factory=list, max_length=20)
     root_cause: str | None = None
+
+    proposed_action: Action | None = None
 
     @field_validator("evidence_lines")
     @classmethod

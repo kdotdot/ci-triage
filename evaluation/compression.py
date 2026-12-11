@@ -2,10 +2,10 @@
 
 from time import perf_counter
 
-from ci_triage.metrics import make_compression_metrics
 from ci_triage.models import CompressedLog
 
 from .common import Outcome
+from .metrics import make_compression_metrics
 
 
 def evaluate(request, *, compressor, tokenizer, max_tokens, **_):
