@@ -3,6 +3,12 @@
 CONFIG ?= rules
 PYTHON := uv run --no-sync python
 PYTEST := $(PYTHON) -m pytest
+EVAL_CONFIG ?= evaluation/configs/rules.toml
+EVAL_SPLIT ?= train
+EVAL_STAGE ?= all
+EVAL_OUTPUT ?= evaluation/results/$(EVAL_STAGE)_$(EVAL_SPLIT)
+EVAL_HISTORY ?= --assume-first-triage
+EVAL_ARGS ?=
 
 .PHONY: help setup deps data models serve test eval \
         eval-dev check verify deps-client build-client \
@@ -13,8 +19,10 @@ help:
 	@echo "make setup    Install dependencies and assets"
 	@echo "make serve    Start HTTP service"
 	@echo "make test     Run tests"
-	@echo "make eval     Run final evaluation"
-	@echo "make eval-dev Run development evaluation"
+	@echo "make eval     Run evaluation (TRAIN by default; EVAL_SPLIT=eval for final evaluation)"
+	@echo "             EVAL_STAGE=all|compression|diagnosis|decision|end_to_end"
+	@echo "             EVAL_CONFIG=path.toml EVAL_OUTPUT=new-directory EVAL_ARGS='...'"
+	@echo "make eval-dev Run evaluation on TRAIN"
 
 setup: deps
 	$(MAKE) data
@@ -42,11 +50,12 @@ test:
 	$(MAKE) test-client
 	$(MAKE) test-unit
 
-eval: verify
-	$(PYTHON) -m evaluation.runner --split eval
+eval:
+	$(PYTHON) -m evaluation.runner --config "$(EVAL_CONFIG)" --stage "$(EVAL_STAGE)" \
+		--split "$(EVAL_SPLIT)" --output "$(EVAL_OUTPUT)" $(EVAL_HISTORY) $(EVAL_ARGS)
 
 eval-dev:
-	$(PYTHON) -m evaluation.runner --split validation
+	$(MAKE) eval EVAL_SPLIT=train
 
 check:
 	uv run --no-sync ruff check .

@@ -106,18 +106,32 @@ class CompressedLog(BaseModel):
     selected_blocks: list[CompressionBlock]
     processed_log: ProcessedLog
 
+    def selected_indices(self) -> list[int]:
+        """Block coordinates are zero-based, inclusive positions in processed_log."""
+        indices = set()
+        for block in self.selected_blocks:
+            if not 0 <= block.start <= block.end < len(self.processed_log):
+                raise ValueError("Invalid compression block")
+            indices.update(range(block.start, block.end + 1))
+        return sorted(indices)
+
+    @property
+    def text(self) -> list[LogLine]:
+        return [self.processed_log.lines[i] for i in self.selected_indices()]
+
     def get_original_lines(self) -> list[LogLine]:
         lines = self.raw_log.splitlines()
-        indices = {i for block in self.selected_blocks for i in range(block.start, block.end + 1)}
-        return [LogLine(line_number=i, content=lines[i - 1]) for i in sorted(indices)]
+        selected = self.text
+        if any(not 1 <= line.line_number <= len(lines) for line in selected):
+            raise ValueError("Invalid original line reference")
+        return [LogLine(line_number=line.line_number, content=lines[line.line_number - 1]) for line in selected]
 
     def render(self) -> str:
-        res = ""
-        for b in self.selected_blocks:
-            res += self.processed_log.render(b.start, b.end)
+        return self.processed_log.render_indices(self.selected_indices(), include_original_line_number=True)
 
-    def get_n_tokens(self) -> str:
-        return sum([b.n_tokens for b in self.selected_blocks])
+    def get_n_tokens(self, tokenizer) -> int:
+        # Block costs overlap and tokenization is not additive.
+        return tokenizer.count_tokens(self.render())
 
 
 # DIAGNOSIS

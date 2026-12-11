@@ -1,0 +1,176 @@
+"""Pure scoring functions. Failures are explicit; undefined rates are null."""
+
+from collections import Counter
+from statistics import mean
+
+import numpy as np
+from sklearn.metrics import classification_report, confusion_matrix
+
+from ci_triage.contracts import Cause
+
+LABELS = [cause.value for cause in Cause]
+HUMAN_REVIEWED = {"verified", "corrected"}
+REAL = {"test", "type", "build"}
+
+
+def ratio(a, b):
+    return a / b if b else None
+
+
+def average(values):
+    values = [value for value in values if value is not None]
+    return mean(values) if values else None
+
+
+def evidence_scores(expected, actual):
+    expected, actual = set(expected), set(actual)
+    overlap = len(expected & actual)
+    return {
+        "evidence_precision": (ratio(overlap, len(actual)) or 0.0) if expected else None,
+        "evidence_recall": ratio(overlap, len(expected)),
+        "evidence_f1": 2 * overlap / (len(actual) + len(expected)) if expected else None,
+    }
+
+
+def diagnosis_summary(rows):
+    if not rows:
+        return {"samples": 0}
+    truth = [r["expected_cause"] for r in rows]
+    predicted = [r["predicted_cause"] for r in rows]
+    accepted = [r for r in rows if r["predicted_cause"] != "unknown"]
+    report = classification_report(truth, predicted, labels=LABELS, zero_division=0, output_dict=True)
+    supported = [c for c in LABELS if c in truth]
+    evidence = [r for r in rows if r["expected_evidence"]]
+    return {
+        "samples": len(rows),
+        "accuracy": sum(t == p for t, p in zip(truth, predicted, strict=True)) / len(rows),
+        "macro_f1_all_labels": report["macro avg"]["f1-score"],
+        "macro_f1_supported_labels": mean(report[c]["f1-score"] for c in supported),
+        "coverage": len(accepted) / len(rows),
+        "selective_accuracy": ratio(sum(r["expected_cause"] == r["predicted_cause"] for r in accepted), len(accepted)),
+        "classification_report": report,
+        "confusion_labels": LABELS,
+        "confusion_matrix": confusion_matrix(truth, predicted, labels=LABELS).tolist(),
+        "evidence_samples": len(evidence),
+        **{key: average(r[key] for r in evidence) for key in ("evidence_precision", "evidence_recall", "evidence_f1")},
+        "evidence_f1_correct_cause": average(
+            r["evidence_f1"] for r in evidence if r["expected_cause"] == r["predicted_cause"]
+        ),
+    }
+
+
+def score(outcome, request, record, local_fix_success_rate=None):
+    annotation = record.annotation
+    row = dict(outcome.details)
+    if outcome.compressed is not None:
+        row["compression_evidence_recall"] = ratio(
+            len(set(annotation.evidenceLines) & set(row["selected_lines"])), len(annotation.evidenceLines)
+        )
+    if outcome.diagnosis is not None:
+        diagnosis = outcome.diagnosis
+        row.update(
+            predicted_cause=diagnosis.cause.value,
+            confidence=diagnosis.confidence,
+            predicted_evidence=diagnosis.evidence_lines,
+            predicted_root_cause=diagnosis.root_cause,
+        )
+        row.update(evidence_scores(annotation.evidenceLines, diagnosis.evidence_lines))
+    if outcome.action is not None:
+        action = outcome.action.value
+        row["predicted_action"] = action
+        # Reference action agreement is not a measured resolution/success rate.
+        row["action_matches_reference"] = action == annotation.action.value
+        base = {"retry": 0.15, "local-fix": 0.15, "escalate": 1.20, "needs-human": 4.0}[action]
+        if action == "retry" and annotation.cause.value in REAL:
+            base += 3.0
+        row["cost_min_eur"] = base
+        row["cost_max_eur"] = base + (1.0 if action == "local-fix" else 0.0)
+        row["cost_scenario_eur"] = (
+            base
+            if action != "local-fix"
+            else base + 1 - local_fix_success_rate
+            if local_fix_success_rate is not None
+            else None
+        )
+        history = [a for a in request.previous_attempts if a.head_sha == request.head_sha]
+        row["retry_guard_violation"] = bool(action == "retry" and history and history[-1].action == "retry")
+        row["eligibility_violation"] = (
+            action == "retry"
+            and row["predicted_cause"] not in {"infra", "flaky"}
+            or action == "local-fix"
+            and row["predicted_cause"] != "lint"
+        )
+    return row
+
+
+def summarize(rows):
+    successful = [r for r in rows if r["status"] == "ok"]
+    report = {
+        "samples": len(rows),
+        "successful": len(successful),
+        "failed": len(rows) - len(successful),
+        "error_rate": ratio(len(rows) - len(successful), len(rows)),
+        "errors": dict(Counter(r["error_type"] for r in rows if r["status"] == "error")),
+    }
+    times = [r["latency_ms"] for r in successful]
+    report["latency_ms"] = {
+        "scope": "successful stage calls; excludes loading, initialization and scoring",
+        "mean": average(times),
+        "p50": float(np.percentile(times, 50)) if times else None,
+        "p95": float(np.percentile(times, 95)) if times else None,
+        "max": max(times) if times else None,
+    }
+    compressed = [r for r in successful if "compression" in r]
+    if compressed:
+        raw = sum(r["compression"]["raw_tokens"] for r in compressed)
+        processed = sum(r["compression"]["processed_tokens"] for r in compressed)
+        report["compression"] = {
+            "samples": len(compressed),
+            "raw_tokens": raw,
+            "processed_tokens": processed,
+            "micro_token_reduction": 1 - processed / raw if raw else None,
+            "macro_token_reduction": average(r["compression"]["token_reduction_rate"] for r in compressed),
+            "macro_line_retention": average(r["compression"]["line_retention_rate"] for r in compressed),
+            "macro_character_reduction": average(r["compression"]["character_reduction_rate"] for r in compressed),
+            "within_budget_rate": mean(r["compression"]["within_budget"] for r in compressed),
+            "empty_outputs": sum(not r["selected_lines"] for r in compressed),
+            "evidence_samples": sum(bool(r["expected_evidence"]) for r in compressed),
+            "evidence_recall": average(r["compression_evidence_recall"] for r in compressed),
+        }
+    diagnosed = [r for r in successful if "predicted_cause" in r]
+    report["diagnosis"] = diagnosis_summary(diagnosed)
+    decided = [r for r in successful if "predicted_action" in r]
+    if decided:
+        real = [r for r in decided if r["expected_cause"] in REAL]
+        false_retries = sum(r["predicted_action"] == "retry" for r in real)
+        rate = ratio(false_retries, len(real))
+        scenario = [r["cost_scenario_eur"] for r in decided]
+        report["decision"] = {
+            "samples": len(decided),
+            "action_counts": dict(Counter(r["predicted_action"] for r in decided)),
+            "action_rates": {
+                a: sum(r["predicted_action"] == a for r in decided) / len(decided)
+                for a in ("retry", "local-fix", "escalate", "needs-human")
+            },
+            "reference_action_agreement": mean(r["action_matches_reference"] for r in decided),
+            "real_failures_evaluated": len(real),
+            "real_failures_attempted": sum(r["expected_cause"] in REAL for r in rows),
+            "false_retries": false_retries,
+            "real_failure_retry_rate": rate,
+            "empirical_retry_constraint_met": rate <= 0.03 if rate is not None and not report["failed"] else None,
+            "retry_guard_violations": sum(r["retry_guard_violation"] for r in decided),
+            "eligibility_violations": sum(r["eligibility_violation"] for r in decided),
+            "cost_min_per_100_eur": 100 * mean(r["cost_min_eur"] for r in decided),
+            "cost_max_per_100_eur": 100 * mean(r["cost_max_eur"] for r in decided),
+            "cost_scenario_per_100_eur": 100 * mean(scenario) if all(v is not None for v in scenario) else None,
+            "always_escalate_per_100_eur": 120.0,
+        }
+    return report
+
+
+def report_groups(rows):
+    return {
+        "all": summarize(rows),
+        "human_reviewed": summarize([r for r in rows if r["reviewStatus"] in HUMAN_REVIEWED]),
+        "unreviewed": summarize([r for r in rows if r["reviewStatus"] == "unreviewed"]),
+    }

@@ -19,8 +19,8 @@ def make_compression_metrics(
     if max_tokens <= 0:
         raise ValueError("max_tokens must be greater than 0")
 
-    raw_lines = raw_log.count("\n") + int(bool(raw_log) and not raw_log.endswith("\n"))
-    processed_lines = processed_log.count("\n") + int(bool(processed_log) and not processed_log.endswith("\n"))
+    raw_lines = len(raw_log.splitlines())
+    processed_lines = len(processed_log.splitlines())
 
     raw_chars = len(raw_log)
     processed_chars = len(processed_log)

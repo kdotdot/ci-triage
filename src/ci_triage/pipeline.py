@@ -1,7 +1,7 @@
 from time import perf_counter
 
 from .contracts import EvidenceLine, ModelInfo, TriageRequest, TriageResult
-from .protocols import Classifier, Compressor, DecisionPolicy
+from .protocols import Classifier, Compressor, DecisionPolicy, Tokenizer
 
 
 class TriagePipeline:
@@ -11,11 +11,18 @@ class TriagePipeline:
         classifier: Classifier,
         policy: DecisionPolicy,
         model_info: ModelInfo,
+        *,
+        tokenizer: Tokenizer,
+        max_tokens: int = 4096,
     ) -> None:
         self.compressor = compressor
         self.classifier = classifier
         self.policy = policy
         self.model_info = model_info
+        if max_tokens <= 0:
+            raise ValueError("max_tokens must be positive")
+        self.tokenizer = tokenizer
+        self.max_tokens = max_tokens
 
     # TODO: Break if total time >= 10s.
     def run(self, request: TriageRequest) -> TriageResult:
@@ -23,10 +30,13 @@ class TriagePipeline:
 
         compressed = self.compressor.compress_log(
             request.log,
+            self.tokenizer,
             self.max_tokens,
         )
 
         diagnosis = self.classifier.classify(compressed)
+        if not set(diagnosis.evidence_lines) <= {line.line_number for line in compressed.text}:
+            raise ValueError("Diagnosis references lines not supplied by the compressor")
 
         raw_lines = request.log.splitlines()
 

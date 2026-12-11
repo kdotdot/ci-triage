@@ -45,31 +45,27 @@ class BaseCompressor(Compressor):
             raise ValueError("max_tokens must be greater than 0")
         if not 0 <= head_ratio <= 1:
             raise ValueError("head_ratio must be between 0 and 1")
-        if not log:
-            return []
-
-        head_budget = int(max_tokens * head_ratio)
-        head_end = 0  # Exclusive boundary while selecting the head.
-        if head_budget:
-            for end in range(1, len(log) + 1):
-                if tokenizer.count_tokens(processed_log.render(end_idx=end)) > head_budget:
-                    break
-                head_end = end
-        head_tokens = tokenizer.count_tokens(processed_log.render(end_idx=head_end))
-
-        # Allocate all unused budget to the tail, without overlapping the head.
-        tail_start = len(log)
-        for start in range(len(log) - 1, head_end - 1, -1):
-            if tokenizer.count_tokens(processed_log.render(start_idx=start)) + head_tokens > max_tokens:
+        n = len(processed_log)
+        head_end = 0
+        for end in range(1, n + 1):
+            if tokenizer.count_tokens(processed_log.render(end_idx=end, include_original_line_number=True)) > int(
+                max_tokens * head_ratio
+            ):
+                break
+            head_end = end
+        tail_start = n
+        for start in range(n - 1, head_end - 1, -1):
+            indices = [*range(head_end), *range(start, n)]
+            text = processed_log.render_indices(indices, include_original_line_number=True)
+            if tokenizer.count_tokens(text) > max_tokens:
                 break
             tail_start = start
-
-        rail_tokens = tokenizer.count_tokens(processed_log.render(start_idx=tail_start))
-
-        head_block = CompressionBlock(start=0, end=head_end, n_tokens=head_tokens, matched_rules=[])
-        tail_block = CompressionBlock(start=tail_start, end=len(log) + 1, n_tokens=rail_tokens, matched_rules=[])
-
-        return CompressedLog(raw_log=log, processed_log=processed_log, selected_blocks=[head_block, tail_block])
+        blocks = []
+        if head_end:
+            blocks.append(CompressionBlock(start=0, end=head_end - 1, matched_rules=[]))
+        if tail_start < n:
+            blocks.append(CompressionBlock(start=tail_start, end=n - 1, matched_rules=[]))
+        return CompressedLog(raw_log=log, processed_log=processed_log, selected_blocks=blocks)
 
     @override
     def compress_log(self, log: RawLog, tokenizer: Tokenizer, max_tokens: int) -> CompressedLog:

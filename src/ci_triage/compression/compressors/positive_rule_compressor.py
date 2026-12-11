@@ -31,7 +31,7 @@ class PositiveRuleCompressor(BaseCompressor):
         max_score = max(scores, default=0.0)
         threshold = next((value for value in (0.70, 0.30, 0.20) if max_score >= value), None)
         if threshold is None:
-            return [], None
+            return []
 
         blocks: list[CompressionBlock] = []
         for i, score in enumerate(scores):
