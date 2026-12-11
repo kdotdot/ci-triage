@@ -1,0 +1,69 @@
+{
+  "seed": 42,
+  "group_field": "familyId",
+  "total": {
+    "samples": 289,
+    "groups": 235,
+    "causes": {
+      "lint": 20,
+      "build": 50,
+      "test": 60,
+      "infra": 33,
+      "unknown": 77,
+      "flaky": 6,
+      "type": 43
+    },
+    "review_status": {
+      "verified": 85,
+      "unreviewed": 193,
+      "corrected": 11
+    }
+  },
+  "dev": {
+    "samples": 217,
+    "groups": 177,
+    "causes": {
+      "build": 38,
+      "infra": 25,
+      "test": 45,
+      "unknown": 58,
+      "flaky": 4,
+      "lint": 15,
+      "type": 32
+    },
+    "review_status": {
+      "verified": 52,
+      "unreviewed": 157,
+      "corrected": 8
+    }
+  },
+  "eval": {
+    "samples": 72,
+    "groups": 58,
+    "causes": {
+      "lint": 5,
+      "test": 15,
+      "build": 12,
+      "unknown": 19,
+      "infra": 8,
+      "type": 11,
+      "flaky": 2
+    },
+    "review_status": {
+      "verified": 33,
+      "corrected": 3,
+      "unreviewed": 36
+    }
+  },
+  "eval_fraction": 0.2491349480968858,
+  "group_overlap": 0,
+  "groups_per_cause": {
+    "flaky": 5,
+    "lint": 19,
+    "type": 26,
+    "test": 52,
+    "build": 38,
+    "infra": 28,
+    "unknown": 67
+  }
+}

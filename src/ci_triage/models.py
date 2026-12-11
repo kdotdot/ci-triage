@@ -1,11 +1,14 @@
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .contracts import Cause
+from .contracts import (
+    Cause,
+)
 
 # COMPRESSION
 
@@ -147,3 +150,12 @@ class Diagnosis(BaseModel):
 #     commit_sha: str
 #     run_id: str
 #     job_name: str
+
+# Data
+
+# A sample contains exactly the public inference input, not its target.
+
+
+class Split(StrEnum):
+    TRAIN = "train"
+    EVAL = "eval"

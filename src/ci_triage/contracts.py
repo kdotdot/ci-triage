@@ -68,12 +68,12 @@ class TriageResult(ContractModel):
 
 # ^---------- ENUNCIADO  ----------^
 
-ReviewStatus = Literal[
-    "unreviewed",
-    "verified",
-    "corrected",
-    "rejected",
-]
+
+class ReviewStatus(StrEnum):
+    UNREVIEWED = "unreviewed"
+    VERIFIED = "verified"
+    CORRECTED = "corrected"
+    REJECTED = "rejected"
 
 
 class FailureAnnotation(BaseModel):

@@ -370,3 +370,5 @@ La distribución real de fallos de CI de 540 se desconoce. Esta ausencia limita 
 Ampliar la evaluacion a informacion resolutiva y contextual. Out of the scope of the current research work.
 
 Considerar implementacion en Rust. Stronger types and improved speed. Se usa Python por facilidad y tiempo.
+
+- Estudiar casos unknown mas profundamente. Validar manualmente las reclasificaciones.Revisar unknown con un profesor más potente y, sobre todo, ampliar la taxonomía.
