@@ -4,7 +4,7 @@ max_tokens = 4096
 # local_fix_success_rate = 0.8
 
 [tokenizer]
-name = "qwen3-1.7b"
+name = "qwen3-1-7b"
 factory = "ci_triage.tokenizer:HuggingFaceTokenizer"
 artifacts = ["${MODELS_DIR}/Qwen/Qwen3-1.7B"]
 [tokenizer.kwargs]

@@ -6,7 +6,7 @@ import pytest
 
 from ci_triage.loader import Dataloader
 from ci_triage.models import Split
-from evaluation.config import Suite
+from evaluation.config import STAGES, Suite
 from evaluation.runner import evaluate_suite, main
 
 
@@ -54,6 +54,15 @@ def dataset(tmp_path: Path) -> Path:
 
 
 CONFIG = Path(__file__).resolve().parents[2] / "evaluation/configs/smoke.toml"
+
+
+@pytest.mark.parametrize("config_path", sorted(CONFIG.parent.glob("*.toml")), ids=lambda path: path.name)
+def test_example_configurations_define_valid_experiments(config_path):
+    suite = Suite.read(config_path)
+    experiments = suite.experiments(STAGES)
+    assert {stage for stage, _, _ in experiments} == set(STAGES)
+    for _, _, components in experiments:
+        assert suite.dependencies(components)
 
 
 def run_suite(dataset, output, **kwargs):
