@@ -201,3 +201,13 @@ Ambos leen resultados guardados, sin volver a ejecutar inferencia.
 ```bash
 uv run --with jupyterlab jupyter lab evaluation/notebooks/overview.ipynb
 ```
+
+### Rutas de instalación
+
+Los datos y modelos se buscan por defecto en `~/.local/share/ci-triage/datasets`
+y `~/.local/share/ci-triage/models`. Si existe `XDG_DATA_HOME`, sustituye
+`~/.local/share`. `ARTIFACTS_DIR`, `DATASETS_DIR` y `MODELS_DIR` tienen prioridad.
+No se mueven automáticamente archivos existentes: conserva tus variables de entorno
+o apunta `ARTIFACTS_DIR` al directorio anterior para reutilizarlos.
+El manifiesto de descarga predeterminado se distribuye en
+`src/ci_triage/configs/assets.toml`; puede sustituirse con `CONFIGS_DIR` o `ASSETS_CONFIG`.

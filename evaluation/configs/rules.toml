@@ -39,7 +39,6 @@ factory = "ci_triage.decision.rule_based_policy:RuleBasedDecisionPolicy"
 [policies.kwargs]
 min_confidence = 0.8
 retry_confidence = 0.95
-max_retries = 1
 
 [[pipelines]]
 name = "identity-rules"

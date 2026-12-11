@@ -14,9 +14,6 @@ def rule(id: str, family: str, weight: float, pattern: str, flags: int = re.IGNO
     return CompressionRule(id, family, weight, re.compile(pattern, flags))
 
 
-TIMESTAMP_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z(?: |$)")
-ANSI_PATTERN = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-
 # REGLAS POSITIVAS. PATRONES QUE QUEREMOS CONSERVAR.
 # fmt: off
 DIAGNOSTIC_PATTERNS: tuple[CompressionRule, ...] = (

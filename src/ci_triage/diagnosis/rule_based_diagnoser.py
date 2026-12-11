@@ -7,6 +7,7 @@ from typing import override
 
 from ..contracts import Cause
 from ..models import CompressedLog, Diagnosis, LogLine
+from ..normalization import normalize_line
 from ..protocols import Classifier
 
 """Independent diagnostic rules. Scores are heuristic, not probabilities."""
@@ -74,15 +75,12 @@ class DiagnosticMatch:
 
 
 # Matching-only normalization. Original evidence numbers are never changed.
-_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-_TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z(?: |$)")
 _ANNOTATION = re.compile(r"^\s*(?:##\[error\]|::error(?:\s+[^:\n]+)?::)\s*")
 _NON_DIAGNOSTIC = re.compile(r"^\s*(?:\$\s|\+\s|echo\s|printf\s|##\[group\]|::group::|Run\s)", re.I)
 
 
 def _normalize(content: str) -> str:
-    content = _ANSI.sub("", content).removeprefix("\ufeff")
-    content = _TIMESTAMP.sub("", content, count=1)
+    content = normalize_line(content)
     return _ANNOTATION.sub("", content, count=1)
 
 

@@ -1,8 +1,8 @@
 from typing import override
 
 from ...models import CompressedLog, CompressionBlock, LogLine, ProcessedLog, RawLog
+from ...normalization import normalize_line
 from ...protocols import Compressor, Tokenizer
-from ..patterns import ANSI_PATTERN, TIMESTAMP_PATTERN
 
 
 class BaseCompressor(Compressor):
@@ -11,60 +11,64 @@ class BaseCompressor(Compressor):
         log = log.splitlines()
         return ProcessedLog(lines=[LogLine(line_number=i, content=text) for i, text in enumerate(log, start=1)])
 
-    # -- NORMALIZATION --
-    def _remove_timestamps(self, text: str) -> str:
-        return TIMESTAMP_PATTERN.sub("", text, count=1)
-
-    def _remove_ansi(self, text: str) -> str:
-        return ANSI_PATTERN.sub("", text)
-
-    def _standardize_eol(self, text: str) -> str:
-        return text.removesuffix("\r")
-
-    def _remove_BOM(self, text: str) -> str:
-        return text.removeprefix("\ufeff")
-
     def normalize(self, log: ProcessedLog) -> ProcessedLog:
-        """Normalize a separate view for matching; never change original line numbers."""
-        normalized = []
-        for line in log.lines:
-            text = self._standardize_eol(line.content)
-            if line.line_number == 1:
-                text = self._remove_BOM(text)
-            text = self._remove_timestamps(self._remove_ansi(text))
-            normalized.append(LogLine(line_number=line.line_number, content=text))
-        return ProcessedLog(lines=normalized)
+        return ProcessedLog(
+            lines=[LogLine(line_number=line.line_number, content=normalize_line(line.content)) for line in log.lines]
+        )
+
+    def prepare_log(self, log: RawLog) -> ProcessedLog:
+        """Index and normalize in one pass, creating each line object once."""
+        return ProcessedLog(
+            lines=[
+                LogLine(line_number=i, content=normalize_line(text)) for i, text in enumerate(log.splitlines(), start=1)
+            ]
+        )
 
     def fallback_compression(
-        self, log: RawLog, tokenizer: Tokenizer, max_tokens: int, head_ratio=0.20
+        self,
+        log: RawLog,
+        tokenizer: Tokenizer,
+        max_tokens: int,
+        head_ratio=0.20,
+        *,
+        processed_log: ProcessedLog | None = None,
     ) -> CompressedLog:
-        """Return inclusive head/tail blocks, without exceeding the numbered-text budget."""
-        processed_log = self.index_log(log)
-        processed_log = self.normalize(processed_log)
+        """Select head/tail with logarithmically many exact budget checks.
+
+        Token counts need not be monotonic: only measured-fitting candidates
+        are accepted. Search is best-effort, not a guarantee of maximal filling.
+        """
         if max_tokens <= 0:
             raise ValueError("max_tokens must be greater than 0")
         if not 0 <= head_ratio <= 1:
             raise ValueError("head_ratio must be between 0 and 1")
-        n = len(processed_log)
-        head_end = 0
-        for end in range(1, n + 1):
-            if tokenizer.count_tokens(processed_log.render(end_idx=end, include_original_line_number=True)) > int(
-                max_tokens * head_ratio
-            ):
-                break
-            head_end = end
-        tail_start = n
-        for start in range(n - 1, head_end - 1, -1):
-            indices = [*range(head_end), *range(start, n)]
-            text = processed_log.render_indices(indices, include_original_line_number=True)
-            if tokenizer.count_tokens(text) > max_tokens:
-                break
-            tail_start = start
+        if processed_log is None:
+            processed_log = self.prepare_log(log)
+        numbered = [f"{line.line_number} {line.content}" for line in processed_log.lines]
+        n = len(numbered)
+        if tokenizer.count_tokens("\n".join(numbered)) <= max_tokens:
+            blocks = [CompressionBlock(start=0, end=n - 1, matched_rules=[])] if n else []
+            return CompressedLog(raw_log=log, processed_log=processed_log, selected_blocks=blocks)
+
+        def fitting_count(limit, render, budget):
+            # Keep the largest candidate actually observed to fit.
+            low, high = 0, limit
+            while low < high:
+                count = (low + high + 1) // 2
+                if tokenizer.count_tokens(render(count)) <= budget:
+                    low = count
+                else:
+                    high = count - 1
+            return low
+
+        head_end = fitting_count(n, lambda count: "\n".join(numbered[:count]), int(max_tokens * head_ratio))
+        head = numbered[:head_end]
+        tail_count = fitting_count(n - head_end, lambda count: "\n".join(head + numbered[n - count :]), max_tokens)
         blocks = []
         if head_end:
             blocks.append(CompressionBlock(start=0, end=head_end - 1, matched_rules=[]))
-        if tail_start < n:
-            blocks.append(CompressionBlock(start=tail_start, end=n - 1, matched_rules=[]))
+        if tail_count:
+            blocks.append(CompressionBlock(start=n - tail_count, end=n - 1, matched_rules=[]))
         return CompressedLog(raw_log=log, processed_log=processed_log, selected_blocks=blocks)
 
     @override

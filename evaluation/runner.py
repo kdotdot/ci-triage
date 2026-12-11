@@ -21,10 +21,13 @@ import numpy as np
 
 from ci_triage.loader import Dataloader
 from ci_triage.models import Split
-from ci_triage.paths import DATASETS_DIR, MODELS_DIR, PROJECT_ROOT
+from ci_triage.paths import DATASETS_DIR, MODELS_DIR
 
 from .config import STAGES, Suite
 from .metrics import report_groups, score
+
+# Source checkout used for experiment provenance, not runtime asset defaults.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 def canonical(value):

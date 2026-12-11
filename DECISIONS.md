@@ -385,6 +385,12 @@ Eliminando la informacion redundante e irrelevante se reducen los costes y se ev
 
 La distribución real de fallos de CI de 540 se desconoce. Esta ausencia limita la validez externa del estudio. Un sistema eficaz detectando lint tendrá escaso valor económico si esa clase es infrecuente en producción.
 
+local-fix se propone para errores que no tienen una corrección mecánica conocida.
+La clasificación como lint no demuestra que podamos corregirlo automáticamente.
+Hace falta mas informacion sobre correcciones soportadas
+
+Tenemos pocas muestras, por lo que existe un riesgo considerable de sobreajuste.
+
 ## Trabajo futuro
 
 Ampliar la evaluacion a informacion resolutiva y contextual. Out of the scope of the current research work.
@@ -394,3 +400,5 @@ Considerar implementacion en Rust. Stronger types and improved speed. Se usa Pyt
 - Estudiar casos unknown mas profundamente. Validar manualmente las reclasificaciones.Revisar unknown con un profesor más potente y, sobre todo, ampliar la taxonomía.
 
 Una arquitectura discriminativa con dos cabezas (Cause y Action) sería una alternativa experimental interesante.
+
+- optimización de hiperparámetros en el fine-tuning

@@ -105,23 +105,42 @@ class PositiveRuleCompressor(BaseCompressor):
 
             candidate = log.render_indices(sorted(candidate_indices), include_original_line_number=True)
 
-            if tokenizer.count_tokens(candidate) <= max_tokens:
+            cost = block.n_tokens if not selected_indices and block.n_tokens else tokenizer.count_tokens(candidate)
+            if cost <= max_tokens:
                 selected.append(block)
                 selected_indices = candidate_indices
+                continue
+
+            # Context is optional. Rescue fitting diagnostic lines before giving up.
+            anchors = []
+            for index in range(block.start, block.end + 1):
+                rules = match_diagnostics(log.lines[index].content)
+                strength = max((rule.weight for rule in rules), default=0.0)
+                if strength >= min(0.70, block.relevance) and rules:
+                    anchors.append((index, strength, rules))
+            for index, _, rules in sorted(anchors, key=lambda anchor: (-anchor[1], anchor[0])):
+                if index in selected_indices:
+                    continue
+                candidate_indices = selected_indices | {index}
+                candidate = log.render_indices(sorted(candidate_indices), include_original_line_number=True)
+                if tokenizer.count_tokens(candidate) <= max_tokens:
+                    selected.append(CompressionBlock(start=index, end=index, matched_rules=list(rules)))
+                    selected_indices = candidate_indices
 
         return selected
 
     @override
     def compress_log(self, log: RawLog, tokenizer: Tokenizer, max_tokens: int) -> CompressedLog:
-        processed_log = self.index_log(log)
-        processed_log = self.normalize(processed_log)
+        if max_tokens <= 0:
+            raise ValueError("max_tokens must be greater than 0")
+        processed_log = self.prepare_log(log)
         blocks = self._build_blocks(processed_log)
         if blocks:
             blocks = self._deduplicate_blocks(processed_log, blocks)
             blocks = self._rank_blocks(processed_log, blocks, tokenizer)
             blocks = self._select_blocks(processed_log, blocks, tokenizer, max_tokens)
         if not blocks:
-            return self.fallback_compression(log, tokenizer, max_tokens)
+            return self.fallback_compression(log, tokenizer, max_tokens, processed_log=processed_log)
 
         return CompressedLog(raw_log=log, selected_blocks=blocks, processed_log=processed_log)
 

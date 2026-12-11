@@ -7,21 +7,13 @@ from ..protocols import DecisionPolicy
 
 
 class RuleBasedDecisionPolicy(DecisionPolicy):
-    def __init__(
-        self,
-        min_confidence: float = 0.80,
-        retry_confidence: float = 0.95,
-        max_retries: int = 1,
-    ) -> None:
+    def __init__(self, min_confidence: float = 0.80, retry_confidence: float = 0.95) -> None:
         if not 0 <= min_confidence <= retry_confidence <= 1:
             raise ValueError("Invalid confidence thresholds")
 
-        if max_retries < 0:
-            raise ValueError("max_retries must be non-negative")
-
         self.min_confidence = min_confidence
         self.retry_confidence = retry_confidence
-        self.max_retries = max_retries
+        self.max_retries = 1
 
     @override
     def decide(
