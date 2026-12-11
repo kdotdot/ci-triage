@@ -9,12 +9,12 @@ from time import perf_counter
 from sklearn.metrics import classification_report, confusion_matrix
 from sklearn.model_selection import StratifiedGroupKFold
 
-from ci_triage.contracts import Cause, FailureAnnotation
+from ci_triage.contracts import Cause
 from ci_triage.diagnosis.rule_based_diagnoser import RuleBasedDiagnoser
-from ci_triage.models import LogLine
+from ci_triage.loader import Dataloader
+from ci_triage.models import LogLine, Split
 
 LABELS = [cause.value for cause in Cause]
-REVIEW_STATUSES = {"unreviewed", "verified", "corrected", "rejected"}
 HUMAN_REVIEWED = {"verified", "corrected"}
 
 
@@ -40,7 +40,15 @@ def get_field(row: dict, key: str):
     return value
 
 
+def make_loader(args: argparse.Namespace) -> Dataloader:
+    dataset_dir = args.dataset_dir if args.dataset_dir is not None else args.data_root / "failed_gh_ci"
+    # Diagnosis only consumes the log. Explicitly choose an empty triage history;
+    # no actions are evaluated and GitHub retries are never used as decision history.
+    return Dataloader(dataset_dir, assume_first_triage=True)
+
+
 def load_samples(args: argparse.Namespace) -> list[dict]:
+    loader = make_loader(args)
     samples = []
     seen = set()
     for row in read_jsonl(args.manifest):
@@ -53,29 +61,15 @@ def load_samples(args: argparse.Namespace) -> list[dict]:
         seen.add(sid)
         if not isinstance(group, (str, int)) or isinstance(group, bool) or not str(group).strip():
             raise ValueError(f"Missing or invalid leakage group for {sid}")
-        record = get_field(row, args.annotation_field)
-        if isinstance(record, str):
-            record = json.loads((args.data_root / record).read_text(encoding="utf-8"))
-        if not isinstance(record, dict):
-            raise ValueError(f"Invalid annotation record for {sid}")
-        if record.get("sampleId", sid) != sid:
-            raise ValueError(f"Annotation/sample mismatch: {sid}")
-        status = record.get("reviewStatus", row.get("reviewStatus"))
-        if status not in REVIEW_STATUSES:
-            raise ValueError(f"Missing or invalid reviewStatus for {sid}: {status!r}")
-        if status == "rejected":
-            continue
-        annotation = FailureAnnotation.model_validate(record.get("annotation", record))
-        log_path = get_field(row, args.log_field)
-        if not isinstance(log_path, str) or not (args.data_root / log_path).is_file():
-            raise ValueError(f"Log not found for {sid}: {log_path!r}")
+        # Internal development partitions must remain within the frozen TRAIN split.
+        _, record = loader.load_sample(sid, Split.TRAIN)
         samples.append(
             {
                 "sampleId": sid,
                 "group": str(group),
-                "rawPath": log_path,
-                "reviewStatus": status,
-                "annotation": annotation.model_dump(mode="json"),
+                "rawPath": get_field(row, args.log_field),
+                "reviewStatus": record.reviewStatus.value,
+                "annotation": record.annotation.model_dump(mode="json"),
             }
         )
     return samples
@@ -179,17 +173,21 @@ def evaluate_command(args: argparse.Namespace) -> None:
     samples = read_jsonl(args.manifest)
     if not samples:
         raise ValueError("Empty evaluation manifest")
+    loader = make_loader(args)
+    split = Split(args.split)
     diagnoser = RuleBasedDiagnoser(min_strength=args.min_strength, min_margin=args.min_margin)
     rows = []
+    seen = set()
     for sample in samples:
-        annotation = FailureAnnotation.model_validate(sample["annotation"])
-        # Align line numbering with current CompressedLog.text; verify dataset convention.
-        with (args.data_root / sample["rawPath"]).open(encoding="utf-8", newline="") as file:
-            raw_lines = file.read().splitlines()
+        sid = sample["sampleId"]
+        if sid in seen:
+            raise ValueError(f"Duplicate sample ID: {sid}")
+        seen.add(sid)
+        request, record = loader.load_sample(sid, split)
+        annotation = record.annotation
+        raw_lines = request.log.splitlines()
         lines = [LogLine(line_number=i, content=line) for i, line in enumerate(raw_lines, 1)]
         expected = set(annotation.evidenceLines)
-        if not all(1 <= i <= len(lines) for i in expected):
-            raise ValueError(f"Invalid gold evidence for {sample['sampleId']}")
         start = perf_counter()
         diagnosis = diagnoser.diagnose(lines)
         elapsed = (perf_counter() - start) * 1000
@@ -203,9 +201,9 @@ def evaluate_command(args: argparse.Namespace) -> None:
         f1 = (2 * overlap / (len(actual) + len(expected))) if expected else None
         rows.append(
             {
-                "sampleId": sample["sampleId"],
+                "sampleId": record.sampleId,
                 "group": sample["group"],
-                "reviewStatus": sample["reviewStatus"],
+                "reviewStatus": record.reviewStatus.value,
                 "expected_cause": annotation.cause.value,
                 "predicted_cause": diagnosis.cause.value,
                 "confidence": diagnosis.confidence,
@@ -223,6 +221,7 @@ def evaluate_command(args: argparse.Namespace) -> None:
     write_jsonl(args.output / "predictions.jsonl", rows)
     report = {
         "input": "raw_log",
+        "split": split.value,
         "min_strength": args.min_strength,
         "min_margin": args.min_margin,
         "all": summarize(rows),
@@ -240,13 +239,20 @@ def main() -> None:
     evaluate = sub.add_parser("evaluate")
     for cmd in (split, evaluate):
         cmd.add_argument("--manifest", type=Path, required=True)
-        cmd.add_argument("--data-root", type=Path, required=True)
+        location = cmd.add_mutually_exclusive_group(required=True)
+        location.add_argument("--dataset-dir", type=Path, help="Curated dataset directory (contains splits/)")
+        location.add_argument("--data-root", type=Path, help="Parent of failed_gh_ci/ (legacy option)")
         cmd.add_argument("--output", type=Path, required=True)
     split.add_argument("--group-field", required=True, help="Existing leakage-component field (dotted paths allowed)")
-    split.add_argument("--id-field", default="sampleId")
+    split.add_argument("--id-field", default="id")
     split.add_argument("--log-field", default="rawPath")
-    split.add_argument("--annotation-field", default="annotationPath")
     split.add_argument("--seed", type=int, default=42)
+    evaluate.add_argument(
+        "--split",
+        choices=[s.value for s in Split],
+        default=Split.TRAIN.value,
+        help="Frozen source split; diagnosis_dev/diagnosis_eval both belong to train",
+    )
     evaluate.add_argument("--min-strength", type=float, default=0.60)
     evaluate.add_argument("--min-margin", type=float, default=0.15)
     args = parser.parse_args()

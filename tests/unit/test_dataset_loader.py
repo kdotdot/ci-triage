@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 
 from ci_triage.contracts import AnnotationRecord, PreviousAttempt, TriageRequest
-from ci_triage.dataset import Dataloader, Sample, Split
+from ci_triage.loader import Dataloader
+from ci_triage.models import Split
 
 
 @pytest.fixture
@@ -48,11 +49,15 @@ def dataset(tmp_path: Path) -> Path:
 def test_exact_request_fields_and_separate_target(dataset):
     loader = Dataloader(dataset, assume_first_triage=True)
     sample, record = loader.load_samples(Split.TRAIN)[0]
-    assert Sample is TriageRequest
     assert type(sample) is TriageRequest
     assert isinstance(record, AnnotationRecord)
     assert set(sample.model_dump(by_alias=True)) == {
-        "repo", "ciProvider", "headSha", "jobName", "log", "previousAttempts"
+        "repo",
+        "ciProvider",
+        "headSha",
+        "jobName",
+        "log",
+        "previousAttempts",
     }
     assert sample.model_dump(by_alias=True)["previousAttempts"] == []
     assert record.annotation.cause == "build"
@@ -80,11 +85,14 @@ def test_trusted_history_provider(dataset):
     assert sample.model_dump(by_alias=True)["previousAttempts"][0]["action"] == "retry"
 
 
-@pytest.mark.parametrize("field,value", [
-    ("sampleId", "different"),
-    ("reviewStatus", "rejected"),
-    ("annotation", {"cause": "build", "action": "escalate", "rootCause": None, "evidenceLines": [3]}),
-])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("sampleId", "different"),
+        ("reviewStatus", "rejected"),
+        ("annotation", {"cause": "build", "action": "escalate", "rootCause": None, "evidenceLines": [3]}),
+    ],
+)
 def test_bad_annotation(dataset, field, value):
     path = dataset / "annotations/train.json"
     data = json.loads(path.read_text())
