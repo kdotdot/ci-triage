@@ -162,9 +162,29 @@ RTK agrupa, reescribe o resume información. Recuperar las referencias pasaria a
 
 ### Clasificadores neuronales
 
+PyTorch	Operaciones tensoriales, gradientes y entrenamiento en GPU
+Transformers	Arquitectura Qwen3, tokenizador y carga de pesos preentrenados
+PEFT	Ajuste eficiente de parámetros mediante LoRA y otros métodos
+
+(Parameter-Efficient Fine-Tuning) permite entrenar pequeños adaptadores mientras los pesos originales permanecen congelados.
+
+TRL	Abstracciones para entrenar modelos de lenguaje, como SFTTrainer
+
+TRL simplifica el entrenamiento supervisado de modelos generativos. No es estrictamente necesario: podríamos implementar el entrenamiento con PyTorch o utilizar Trainer de Transformers, pero requeriría más trabajo.
+
+
+Backend de inferencia: llama.cpp. Multiplataforma.
+Ninguna de estas cuatro bibliotecas será necesaria en el entorno final de inferencia con llama.cpp.
+
 #### Modelo local sin ajuste
 
+Qwen3-1.7B generativo, ajuste supervisado mediante LoRA e inferencia con llama.cpp en GGUF Q4_K_M
+
 #### Model local con ajuste
+
+¿Modelo generativo o cabeza de clasificación?
+
+Se prioriza el modelo generativo, porque queremos producir todos los campos de Diagnosis, no únicamente una categoría.
 
 #### Modelo frontera
 
@@ -372,3 +392,5 @@ Ampliar la evaluacion a informacion resolutiva y contextual. Out of the scope of
 Considerar implementacion en Rust. Stronger types and improved speed. Se usa Python por facilidad y tiempo.
 
 - Estudiar casos unknown mas profundamente. Validar manualmente las reclasificaciones.Revisar unknown con un profesor más potente y, sobre todo, ampliar la taxonomía.
+
+Una arquitectura discriminativa con dos cabezas (Cause y Action) sería una alternativa experimental interesante.
