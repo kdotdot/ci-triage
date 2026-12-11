@@ -11,11 +11,30 @@ probabilidad. La política de decisión mantiene su lógica actual.
 
 ## Preparación
 
-Ejecuta desde la raíz con un entorno que tenga el proyecto instalado y una GPU CUDA
-con BF16 para entrenar. Instala el build de PyTorch apropiado para tu CUDA y después:
+Las dependencias Python se gestionan con **uv**, mediante `pyproject.toml` y
+`uv.lock`. Ejecuta los comandos desde la raíz del repositorio. Para crear el grupo
+`training` dentro de `[dependency-groups]`:
 
 ```bash
-python -m pip install -e '.[inference]' -r training/requirements.txt
+uv add --group training --no-sync torch peft accelerate safetensors
+```
+
+Este comando actualiza `pyproject.toml` y `uv.lock` sin instalar todavía los
+paquetes. `transformers` ya es una dependencia del proyecto y `llama-cpp-python`
+se activa con el extra `inference`; no hace falta duplicarlos en el grupo.
+Una vez creado el grupo, instala el entorno:
+
+```bash
+uv sync --group training --extra inference
+```
+
+`uv` utiliza el entorno `.venv` del proyecto. Para entrenar necesitas una GPU CUDA
+con BF16 y una distribución de PyTorch compatible con tu GPU y controlador.
+Comprueba el entorno antes de lanzar el entrenamiento:
+
+```bash
+uv run --group training --extra inference python -c \
+  "import torch; print('CUDA:', torch.cuda.is_available()); print('BF16:', torch.cuda.is_bf16_supported())"
 ```
 
 Necesitas el modelo HF original en `MODELS_DIR/Qwen/Qwen3-1.7B` y su tokenizador
@@ -32,7 +51,7 @@ F16 intermedios. Estos archivos se conservan para inspección.
 ## Auditar sin entrenar
 
 ```bash
-python training/train-lora.py --analyze-only \
+uv run --group training --extra inference python training/train-lora.py --analyze-only \
   --dataset-dir /ruta/failed_gh_ci \
   --output-dir artifacts/lora-audit
 ```
@@ -44,7 +63,7 @@ los ejemplos que pierden parte de su evidencia anotada. Se mantiene la opción
 ## Entrenar y exportar ambos modelos
 
 ```bash
-python training/train-lora.py \
+uv run --group training --extra inference python training/train-lora.py \
   --dataset-dir /ruta/failed_gh_ci \
   --llama-cpp-dir /ruta/llama.cpp \
   --output-dir artifacts/lora-poc-v1 \
@@ -90,21 +109,20 @@ trasladas los archivos a otra máquina.
 ## Evaluar
 
 ```bash
-python -m evaluation.runner \
+uv run --group eval --extra inference python -m evaluation.runner \
   --config artifacts/lora-poc-v1/gguf/comparison.toml \
   --dataset-dir /ruta/failed_gh_ci \
   --split eval --assume-first-triage \
   --output evaluation/results/lora-poc-v1
 ```
 
-EVAL se utiliza para la comparación final, sin seleccionar checkpoints. El entrenamiento
-requiere un entorno con los paquetes de evaluación si quieres ejecutar este comando
-allí; también puedes evaluar los GGUF en el entorno habitual del proyecto.
+EVAL se utiliza para la comparación final, sin seleccionar checkpoints. El comando
+activa el grupo `eval` y el extra `inference` para instalar las dependencias necesarias.
 
 ## Exportar un adaptador ya entrenado
 
 ```bash
-python training/export_gguf.py \
+uv run --group training --extra inference python training/export_gguf.py \
   --adapter artifacts/lora-poc-v1/adapter \
   --hf-model Qwen/Qwen3-1.7B \
   --llama-cpp-dir /ruta/llama.cpp \

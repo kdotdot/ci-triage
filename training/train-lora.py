@@ -229,7 +229,7 @@ def train(args: argparse.Namespace, examples: list[dict], tokenizer) -> None:
     torch.cuda.reset_peak_memory_stats()
     model = AutoModelForCausalLM.from_pretrained(
         str(model_path),
-        torch_dtype=torch.bfloat16,
+        dtype=torch.bfloat16,
         attn_implementation="sdpa",
         local_files_only=True,
     )
@@ -265,11 +265,11 @@ def train(args: argparse.Namespace, examples: list[dict], tokenizer) -> None:
         gradient_accumulation_steps=GRADIENT_ACCUMULATION,
         learning_rate=LEARNING_RATE,
         lr_scheduler_type="linear",
-        warmup_ratio=0.0,
+        warmup_steps=0,
         optim="adamw_torch",
         bf16=True,
-        gradient_checkpointing=True,
-        gradient_checkpointing_kwargs={"use_reentrant": False},
+        activation_checkpointing=True,
+        activation_checkpointing_kwargs={"use_reentrant": False},
         logging_steps=1,
         save_strategy="no",
         eval_strategy="no",
@@ -277,6 +277,7 @@ def train(args: argparse.Namespace, examples: list[dict], tokenizer) -> None:
         remove_unused_columns=False,
         seed=SEED,
         data_seed=SEED,
+        use_liger_kernel=True,
     )
     trainer = Trainer(
         model=model,

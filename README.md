@@ -10,11 +10,49 @@
 `tests`:  Tests Python
 `artifacts`:  Archivos descargados o generados; gitignored
 
+## Dependencias Python y entrenamiento
+
+El proyecto utiliza **uv**. Las dependencias se declaran en `pyproject.toml` y
+se resuelven en `uv.lock`. Ejecuta estos comandos desde la raíz del repositorio.
+
+Para crear el grupo `training` dentro de `[dependency-groups]` e instalarlo junto
+al extra de inferencia:
+
+```bash
+uv add --group training --no-sync torch peft accelerate safetensors
+uv sync --group training --extra inference
+```
+
+El primer comando actualiza `pyproject.toml` y `uv.lock`; solo es necesario para
+dar de alta el grupo. `transformers` ya pertenece a las dependencias principales
+y `llama-cpp-python` al extra `inference`.
+
+Para entrenar durante tres épocas y exportar los modelos base y ajustado a GGUF
+con la misma cuantización:
+
+```bash
+uv run --group training --extra inference python training/train-lora.py \
+  --dataset-dir /ruta/failed_gh_ci \
+  --llama-cpp-dir /ruta/llama.cpp \
+  --output-dir artifacts/lora-poc-v1 \
+  --n-ctx 4096 --max-tokens 192 --compression-tokens 4096 \
+  --quantization Q4_K_M --n-threads 8
+```
+
+Sustituye las rutas por las locales. Necesitas los modelos HF/GGUF, una GPU CUDA
+con BF16 y las herramientas de conversión de llama.cpp. Consulta
+[training/README.md](training/README.md) para preparar el entorno, auditar los
+datos sin entrenar, exportar un adaptador existente y evaluar ambos modelos.
+
+## Adquisición de datos
+
 Install (DATA ACQUIRE):
 
 Install python dependencies:
 
-``` pip install -r data/requirements.txt```
+```bash
+uv sync
+```
 
 Install gh:
 macos: brew install gh
@@ -39,3 +77,15 @@ curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/instal
 export DATASETS_DIR="~/Datasets"
 export MODELS_DIR="~/models"
 export GITHUB_TOKEN="$(gh auth token)"
+
+## Entrenamiento
+Compilar llama.cpp para cuantizar modelos
+```
+git clone https://github.com/ggml-org/llama.cpp.git "$HOME/llama.cpp"
+
+cd "$HOME/llama.cpp"
+
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=OFF
+
+cmake --build build --target llama-quantize -j "$(nproc)"
+```
