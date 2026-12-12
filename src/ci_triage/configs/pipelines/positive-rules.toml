@@ -1,0 +1,30 @@
+name = "positive-rules"
+schema_version = 1
+compression_max_tokens = 4096
+
+[model]
+name = "rule-based"
+version = "1.0.0"
+
+[tokenizer]
+type = "llama-cpp"
+
+[tokenizer.kwargs]
+asset = "models.base"
+
+[compressor]
+type = "positive-rules"
+
+[diagnoser]
+type = "rules"
+
+[diagnoser.kwargs]
+min_strength = 0.6
+min_margin = 0.15
+
+[policy]
+type = "rules"
+
+[policy.kwargs]
+min_confidence = 0.8
+retry_confidence = 0.95

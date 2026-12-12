@@ -6,13 +6,15 @@ url = "https://github.com/kdotdot/ci-triage/releases/download/dataset-v1.0.0/fai
 sha256 = "3ce6112778485b7517914ee69d495dad87a1ac43d7a1bba5ba446c95deb8f38b"
 
 [models.base]
-repository = "..."
-revision = "..."
-filename = "..."
+repository = "kdotdot/ci-triage"
+revision = "models-v1.0.0"
+filename = "base-Q4_K_M.gguf"
+url = "..."
 sha256 = "..."
 
 [models.tuned]
-repository = "..."
-revision = "..."
-filename = "..."
+repository = "kdotdot/ci-triage"
+revision = "models-v1.0.0"
+filename = "tuned-Q4_K_M.gguf"
+url = "..."
 sha256 = "..."
