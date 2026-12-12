@@ -27,7 +27,6 @@ def main(argv=None) -> int:
         print(f"ci-triage: {exc}", file=sys.stderr)
         return 2
     try:
-        print("ci-triage: INIT OK")
         result = run_safely(pipeline, request)
         print(result.model_dump_json(by_alias=True))
         return 0

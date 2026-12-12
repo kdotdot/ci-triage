@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from ci_triage.compression.compressors.positive_rule_compressor import PositiveRuleCompressor
+from ci_triage.configuration import load_pipeline_config
 from ci_triage.contracts import AnnotationRecord, ModelInfo, TriageRequest
 from ci_triage.decision.rule_based_policy import RuleBasedDecisionPolicy
 from ci_triage.diagnosis.llama_cpp_diagnoser import LlamaCppDiagnoser
@@ -150,7 +151,8 @@ def test_training_prepares_same_prompt_and_loss_mask(monkeypatch):
     assert n + args.max_tokens <= args.n_ctx
 
 
-def test_export_produces_symmetric_comparison(tmp_path, monkeypatch):
+@pytest.mark.parametrize("keep_intermediates", [False, True])
+def test_export_produces_symmetric_comparison(tmp_path, monkeypatch, keep_intermediates):
     export = EXPORT["export"]
     base, adapter, checkout = [tmp_path / name for name in ("base", "adapter", "llama.cpp")]
     for path in (
@@ -161,7 +163,15 @@ def test_export_produces_symmetric_comparison(tmp_path, monkeypatch):
     ):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{}")
-    monkeypatch.setitem(export.__globals__, "merge_adapter", lambda b, a, dest: dest.mkdir())
+
+    def save_pair(base_path, adapter_path, base_dest, tuned_dest):
+        assert base_path == base and adapter_path == adapter
+        base_dest.mkdir()
+        tuned_dest.mkdir()
+
+    monkeypatch.setitem(export.__globals__, "save_base_and_tuned", save_pair)
+    verified = []
+    monkeypatch.setitem(export.__globals__, "verify_gguf_pair", lambda *args: verified.append(args))
     calls = []
 
     def run(command, *, check):
@@ -183,17 +193,28 @@ def test_export_produces_symmetric_comparison(tmp_path, monkeypatch):
         compression_tokens=4096,
         compressor="ci_triage.compression.compressors.positive_rule_compressor:PositiveRuleCompressor",
         compressor_kwargs="{}",
+        keep_intermediates=keep_intermediates,
     )
     models = export(args)
     assert len(calls) == 4
-    assert calls[1][-1] == calls[3][-1] == "Q4_K_M"
-    assert str(base) in calls[0] and "merged-hf" in calls[2][2]
+    assert calls[2][-1] == calls[3][-1] == "Q4_K_M"
+    assert "base-hf" in calls[0][2] and "merged-hf" in calls[1][2]
+    assert len(verified) == 2
+    assert verified[0][0].name == "base-F16.gguf"
+    assert verified[1][0] == models["base"]
+    assert (args.output_dir / "base-F16.gguf").exists() == keep_intermediates
+    assert (args.output_dir / "merged-hf").exists() == keep_intermediates
     suite = Suite.read(args.output_dir / "comparison.toml")
     assert len(suite.experiments(STAGES)) == 7
     a, b = [dict(s.kwargs) for s in suite.diagnosers]
     assert Path(a.pop("model_name")) == models["base"]
     assert Path(b.pop("model_name")) == models["tuned"]
     assert a == b
+    configs = [load_pipeline_config(args.output_dir / f"{name}-pipeline.toml") for name in ("base", "tuned")]
+    assert configs[0].tokenizer == configs[1].tokenizer
+    assert configs[0].tokenizer.kwargs == {"model_name": str(models["base"])}
+    assert configs[1].diagnoser.kwargs["model_name"] == str(models["tuned"])
+    assert all(isinstance(p, str) for p in suite.pipelines)
     with pytest.raises(FileExistsError):
         export(args)
 
@@ -211,7 +232,7 @@ def test_failed_conversion_stops_export(tmp_path, monkeypatch):
     ):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{}")
-    monkeypatch.setitem(export.__globals__, "merge_adapter", lambda *a: None)
+    monkeypatch.setitem(export.__globals__, "save_base_and_tuned", lambda *a: None)
 
     def fail(command, **kwargs):
         raise subprocess.CalledProcessError(1, command)
@@ -228,6 +249,7 @@ def test_failed_conversion_stops_export(tmp_path, monkeypatch):
         n_threads=8,
         compression_tokens=4096,
         compressor_kwargs="{}",
+        compressor="positive-rules",
     )
     with pytest.raises(subprocess.CalledProcessError):
         export(args)

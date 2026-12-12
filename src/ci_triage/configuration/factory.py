@@ -80,7 +80,6 @@ def close_components(*components) -> None:
 def build_pipeline(config: PipelineConfig) -> TriagePipeline:
     # Validate *all* arguments and local files before constructing even a tokenizer.
     effective = describe_pipeline(config, check_resources=True)["config"]
-    print(f"{effective= }")
     components = {}
     complete = False
     try:

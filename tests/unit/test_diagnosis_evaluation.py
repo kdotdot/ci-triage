@@ -59,8 +59,9 @@ CONFIG = Path(__file__).resolve().parents[2] / "evaluation/configs/smoke.toml"
 @pytest.mark.parametrize("config_path", sorted(CONFIG.parent.glob("*.toml")), ids=lambda path: path.name)
 def test_example_configurations_define_valid_experiments(config_path):
     suite = Suite.read(config_path)
-    experiments = suite.experiments(STAGES)
-    assert {stage for stage, _, _ in experiments} == set(STAGES)
+    stages = STAGES if suite.compressors else ["end_to_end"]
+    experiments = suite.experiments(stages)
+    assert {stage for stage, _, _ in experiments} == set(stages)
     for _, _, components in experiments:
         assert suite.dependencies(components)
 
