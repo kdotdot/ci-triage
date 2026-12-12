@@ -46,7 +46,7 @@ Para exportar necesitas un checkout de llama.cpp con las dependencias de su
 `convert_hf_to_gguf.py` instaladas en el mismo entorno Python y el ejecutable
 `build/bin/llama-quantize` compilado. La exportación fusiona en CPU el adaptador
 con el modelo original; requiere RAM y disco para los pesos fusionados y los GGUF
-F16 intermedios. Estos archivos se conservan para inspección.
+F16 intermedios. Estos archivos se eliminan por defecto; `--keep-intermediates` permite conservarlos.
 
 ## Auditar sin entrenar
 
@@ -93,18 +93,26 @@ artifacts/lora-poc-v1/
   adapter/
   trainer/
   gguf/
-    merged-hf/
-    base-F16.gguf
-    tuned-F16.gguf
     base-Q4_K_M.gguf
     tuned-Q4_K_M.gguf
+    base-pipeline.toml
+    tuned-pipeline.toml
     comparison.toml
 ```
 
-`comparison.toml` define base y ajustado con el mismo compresor, política, contexto,
+`base-pipeline.toml` y `tuned-pipeline.toml` definen base y ajustado con el mismo compresor, política, contexto,
 reserva de salida, hilos y `n_gpu_layers=0`. Ambos usan el mismo prompt sin confianza,
 gramática y temperatura cero. Las rutas generadas son absolutas; actualízalas si
-trasladas los archivos a otra máquina.
+trasladas los archivos a otra máquina. Cada definición apunta a los GGUF de esa
+exportación, sin referencias a los assets congelados. `comparison.toml` referencia
+ambos TOML mediante rutas relativas y conserva los catálogos para evaluar
+componentes aislados. La evaluación end-to-end usa la factoría de producción.
+
+`--compressor` acepta los identificadores registrados (`identity`, `head-tail`,
+`positive-rules`) y las antiguas referencias Python correspondientes a esas clases.
+Las referencias desconocidas se rechazan antes de cargar pesos o convertir modelos.
+`--compressor-kwargs` se valida contra el constructor; los compresores actuales no
+admiten argumentos de construcción. No cambia la interfaz de entrenamiento ni el SFT.
 
 ## Evaluar
 

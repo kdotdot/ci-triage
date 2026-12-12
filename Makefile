@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-CONFIG ?= rules
+CONFIG ?= positive-rules
 PYTHON := uv run --no-sync python
 PYTEST := $(PYTHON) -m pytest
 EVAL_CONFIG ?= evaluation/configs/rules.toml
@@ -13,7 +13,8 @@ EVAL_ARGS ?=
 .PHONY: help setup deps data models serve test eval \
         eval-dev check verify deps-client build-client \
 		test-client check-client test-unit test-integration \
-		test-coverage format format-check lint lint-fix
+		test-coverage format format-check lint lint-fix \
+		check-gpu
 
 help:
 	@echo "make setup    Install dependencies and assets"
@@ -46,7 +47,7 @@ serve:
 	uv run --no-sync ci-triage-server --config $(CONFIG)
 
 test:
-	uv run --no-sync pytest
+	$(PYTEST)
 	$(MAKE) test-client
 	$(MAKE) test-unit
 
@@ -98,3 +99,6 @@ lint-fix:
 	uv run --no-sync ruff check --fix .
 
 check: format-check lint
+
+check-gpu:
+	$(PYTHON) -c "from llama_cpp import llama_supports_gpu_offload; print(llama_supports_gpu_offload())"

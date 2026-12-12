@@ -1,14 +1,15 @@
 seed = 42
+pipelines = ["identity-rules", "head-tail-rules", "positive-rules"]
 max_tokens = 4096
 # Optional scenario, never an observed fix success rate:
 # local_fix_success_rate = 0.8
 
 [tokenizer]
-name = "qwen3-1-7b"
-factory = "ci_triage.tokenizer:HuggingFaceTokenizer"
-artifacts = ["${MODELS_DIR}/Qwen/Qwen3-1.7B"]
+name = "qwen3-base-gguf"
+factory = "ci_triage.tokenizer:LlamaCppTokenizer"
+artifacts = ["${MODELS_DIR}/models-v1.0.0/base-Q4_K_M.gguf"]
 [tokenizer.kwargs]
-model_name = "Qwen/Qwen3-1.7B"
+model_name = "models-v1.0.0/base-Q4_K_M.gguf"
 
 [[compressors]]
 name = "identity"
@@ -39,17 +40,3 @@ factory = "ci_triage.decision.rule_based_policy:RuleBasedDecisionPolicy"
 [policies.kwargs]
 min_confidence = 0.8
 retry_confidence = 0.95
-
-[[pipelines]]
-name = "identity-rules"
-factory = "ci_triage.pipeline:TriagePipeline"
-compressor = "identity"
-diagnoser = "rules"
-policy = "rules"
-
-[[pipelines]]
-name = "positive-rules"
-factory = "ci_triage.pipeline:TriagePipeline"
-compressor = "positive-rules"
-diagnoser = "rules"
-policy = "rules"

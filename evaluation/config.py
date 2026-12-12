@@ -1,4 +1,4 @@
-"""Factories configured in TOML; adding a component requires no runner changes."""
+"""Production pipeline references and legacy catalogues for trusted experiments."""
 
 import importlib
 import itertools
@@ -8,6 +8,8 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ci_triage.configuration import PipelineConfig, build_pipeline, load_pipeline_config
+from ci_triage.configuration.loader import is_config_path
 from ci_triage.contracts import ModelInfo
 
 STAGES = ("compression", "diagnosis", "decision", "end_to_end")
@@ -42,6 +44,17 @@ class PipelineSpec(Spec):
         return self
 
 
+class ConfiguredPipeline(BaseModel):
+    """Snapshot of a selected production definition; never an arbitrary factory."""
+
+    source: str
+    config: PipelineConfig
+
+    @property
+    def name(self):
+        return self.config.name
+
+
 class Suite(BaseModel):
     model_config = ConfigDict(extra="forbid")
     seed: int = Field(default=42, ge=0, le=2**32 - 1)
@@ -50,16 +63,18 @@ class Suite(BaseModel):
     compressors: list[Spec] = Field(default_factory=list)
     diagnosers: list[Spec] = Field(default_factory=list)
     policies: list[Spec] = Field(default_factory=list)
-    pipelines: list[PipelineSpec] = Field(default_factory=list)
+    pipelines: list[str | PipelineSpec] = Field(default_factory=list)
     local_fix_success_rate: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)] | None = None
 
     @model_validator(mode="after")
     def unique_names(self):
         for category in ("compressors", "diagnosers", "policies", "pipelines"):
-            names = [spec.name for spec in getattr(self, category)]
+            names = [spec if isinstance(spec, str) else spec.name for spec in getattr(self, category)]
             if len(names) != len(set(names)):
                 raise ValueError(f"Duplicate names in {category}")
         for pipeline in self.pipelines:
+            if isinstance(pipeline, str):
+                continue
             for key, category in (("compressor", "compressors"), ("diagnoser", "diagnosers"), ("policy", "policies")):
                 ref = getattr(pipeline, key)
                 if ref is not None and ref not in {s.name for s in getattr(self, category)}:
@@ -68,7 +83,16 @@ class Suite(BaseModel):
 
     @classmethod
     def read(cls, path: Path):
-        return cls.model_validate(tomllib.loads(path.read_text(encoding="utf-8")))
+        path = Path(path).expanduser().resolve()
+        with path.open("rb") as stream:
+            data = tomllib.load(stream)
+        # Pipeline references are relative to the experiment, while model_name
+        # inside a pipeline retains its MODELS_DIR contract.
+        data["pipelines"] = [
+            str((path.parent / Path(p).expanduser()).resolve()) if isinstance(p, str) and is_config_path(p) else p
+            for p in data.get("pipelines", [])
+        ]
+        return cls.model_validate(data)
 
     def experiments(self, stages):
         experiments = []
@@ -76,7 +100,10 @@ class Suite(BaseModel):
             if stage not in STAGES:
                 raise ValueError(f"Unknown stage: {stage}")
             if stage == "end_to_end":
-                experiments.extend((stage, p.name, {"pipeline": p}) for p in self.pipelines)
+                for pipeline in self.pipelines:
+                    if isinstance(pipeline, str):
+                        pipeline = ConfiguredPipeline(source=pipeline, config=load_pipeline_config(pipeline))
+                    experiments.append((stage, pipeline.name, {"pipeline": pipeline}))
             else:
                 axes = {"compressor": self.compressors}
                 if stage in ("diagnosis", "decision"):
@@ -101,6 +128,8 @@ class Suite(BaseModel):
                 raise ValueError("Component evaluations require a tokenizer")
             return [self.tokenizer, *specs.values()]
         pipeline = specs["pipeline"]
+        if isinstance(pipeline, ConfiguredPipeline):
+            return [pipeline]
         if pipeline.compressor is None:
             return [pipeline]
         return [pipeline, *self.dependencies(self.pipeline_components(pipeline))]
@@ -114,6 +143,8 @@ class Suite(BaseModel):
     def build(self, specs):
         if "pipeline" in specs:
             spec = specs["pipeline"]
+            if isinstance(spec, ConfiguredPipeline):
+                return {"pipeline": build_pipeline(spec.config)}
             if spec.compressor is None:
                 return {"pipeline": spec.build()}
             components = self.build(self.pipeline_components(spec))

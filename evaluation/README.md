@@ -11,15 +11,15 @@ muestras, métricas y formato de resultados. Se ejecutan desde la raíz del repo
 | `end_to_end` | Cada pipeline declarado | Resultado real de `pipeline.run(request)`, calidad, decisión y latencia completa de esa llamada |
 
 `diagnosis` y `decision` recorren el producto cartesiano de los componentes declarados.
-Los pipelines se declaran explícitamente: pueden componer esos componentes o encapsular
-una implementación propia. No se reconstruye su comportamiento en el evaluador.
+Los pipelines de producción se referencian por nombre o ruta TOML. El formato anterior
+se conserva para composición experimental y smoke tests con componentes de control. No se reconstruye su comportamiento en el evaluador.
 
 ## Ejecutar
 
 Instala las dependencias con `uv sync --locked`. `rules.toml` usa el tokenizador local
 Qwen3-1.7B, los compresores identity, head-tail y positive-rules, el diagnosticador de
-reglas, dos políticas y dos pipelines. Son **14 experimentos**. El tokenizador debe
-estar instalado en `MODELS_DIR/Qwen/Qwen3-1.7B`; se aplica el directorio por defecto de
+reglas, dos políticas y tres pipelines de producción. Son **15 experimentos**. El tokenizador debe
+estar instalado en `MODELS_DIR/models-v1.0.0/base-Q4_K_M.gguf`; se aplica el directorio por defecto de
 `ci_triage.paths` cuando la variable no está definida.
 
 ```bash
@@ -71,9 +71,40 @@ comparables con los de un modelo de lenguaje.
 - Los componentes reciben solo entradas de inferencia. Las anotaciones se usan
   después, para puntuar, y se separan resultados revisados por humanos y no revisados.
 
-## Añadir componentes
+## Pipelines de producción
 
-Duplica una entrada TOML, dale un `name` único y señala una factoría importable
+```toml
+seed = 42
+pipelines = ["positive-rules", "qwen3-base", "qwen3-tuned", "./custom-pipeline.toml"]
+```
+
+El split continúa seleccionándose con `--split`, no dentro del TOML. Las rutas de
+pipeline son relativas al archivo de experimento. Dentro de cada pipeline,
+`model_name` relativo se interpreta desde `MODELS_DIR`, igual que en CLI y HTTP.
+
+```bash
+make eval EVAL_CONFIG=evaluation/configs/production.toml EVAL_STAGE=end_to_end \
+  EVAL_OUTPUT=evaluation/results/production_train_v1
+```
+
+Esta suite solo contiene pipelines completos: selecciona `end_to_end`. `rules.toml`
+conserva las cuatro etapas y usa el GGUF base también en las etapas aisladas;
+`smoke.toml` conserva sus 14 experimentos con conteo de bytes, sin modelos reales.
+El cambio de tokenizador HF a GGUF en `rules.toml` y los metadatos de modelo de las
+nuevas definiciones se registran explícitamente; no se presupone que los resultados
+históricos sean idénticos.
+
+Los pipelines de producción pasan exclusivamente por `load_pipeline_config()` y
+`build_pipeline()`. Se construyen y liberan uno por uno, incluso si falla un
+experimento. `run.json.reproducibility.pipelines` conserva la definición declarada,
+argumentos efectivos (incluidos defaults), rutas resueltas y metadatos de assets.
+`artifact_hashes` contiene hashes calculados una vez por archivo y ejecución;
+`resources.*.sha256` conserva el valor declarado, incluso si todavía es `...`.
+Estos dos datos no equivalen a certificar la adquisición de un recurso.
+
+## Añadir componentes experimentales
+
+Solo en los catálogos experimentales de confianza: duplica una entrada TOML, dale un `name` único y señala una factoría importable
 `modulo:atributo`. `kwargs` contiene los argumentos de construcción. No hace falta
 modificar el runner ni mantener un registro central. Ejemplo de otra parametrización:
 
@@ -99,7 +130,7 @@ las evidencias usan números de línea originales de base uno. El diagnóstico s
 puede citar líneas seleccionadas. La salida del pipeline debe devolver su texto literal.
 `CompressedLog.render()` produce el texto numerado cuya longitud se contabiliza.
 
-Pipeline compuesto:
+Pipeline experimental compuesto (formato anterior; no se usa para los pipelines de producción):
 
 ```toml
 [[pipelines]]
@@ -117,6 +148,11 @@ La factoría recibe `compressor`, `classifier`, `policy`, `tokenizer`, `max_toke
 `model_info`, además de sus propios `kwargs`. Para un pipeline independiente, omite
 las tres referencias; su factoría recibe exclusivamente sus `kwargs`.
 Una suite que evalúe únicamente pipelines independientes puede omitir `tokenizer`.
+
+Para añadir componentes de producción, usa el registro explícito descrito en
+[configuración](../docs/configuration.md). No se aceptan factorías Python arbitrarias
+en los nuevos TOML de pipeline. Los catálogos experimentales sí ejecutan código:
+solo deben cargarse archivos de confianza.
 
 ## Reproducibilidad y resultados
 

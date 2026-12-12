@@ -1,0 +1,3 @@
+# Production pipelines only: run with --stage end_to_end.
+seed = 42
+pipelines = ["positive-rules", "qwen3-base", "qwen3-tuned"]

@@ -13,6 +13,7 @@ dependencies = [
 
 [project.scripts]
 ci-triage = "ci_triage:main"
+ci-triage-server = "ci_triage.api:main"
 
 [project.optional-dependencies]
 inference = [
