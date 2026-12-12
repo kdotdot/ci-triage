@@ -203,6 +203,16 @@ TRL simplifica el entrenamiento supervisado de modelos generativos. No es estric
 Backend de inferencia: llama.cpp. Multiplataforma.
 Ninguna de estas cuatro bibliotecas será necesaria en el entorno final de inferencia con llama.cpp.
 
+El contrato interno Diagnosis incorpora un atributo opcional proposed_action, mediante el cual los diagnosticadores generativos pueden proponer directamente una acción asociada al mecanismo de fallo identificado.
+
+La responsabilidad de seleccionar la acción definitiva permanece en la política de decisión. Cuando el diagnosticador no proporciona una propuesta, como sucede en la implementación determinista, la política infiere una acción candidata mediante reglas. Cuando existe una propuesta explícita, esta se somete al mismo mecanismo de autorización.
+
+Este diseño permite explorar la capacidad de razonamiento operacional de los modelos generativos sin delegar en ellos el cumplimiento de las restricciones de seguridad.
+
+La implementación constituye una prueba de concepto. La ausencia de confianza calibrada, la imposibilidad de verificar independientemente el contenido de las evidencias desde la política y la falta de mecanismos de reparación efectivamente ejecutados limitan el alcance de las conclusiones.
+
+Como trabajo futuro, se plantea estudiar políticas de autorización basadas en evidencias verificables, capacidades operacionales explícitas y estimaciones calibradas del riesgo asociado a cada intervención.
+
 #### Modelo local sin ajuste
 
 Qwen3-1.7B generativo, ajuste supervisado mediante LoRA e inferencia con llama.cpp en GGUF Q4_K_M
@@ -415,6 +425,13 @@ Asimismo, se introduce una configuración oráculo, que selecciona la acción an
 La optimización económica estará subordinada a las restricciones operativas de la DecisionPolicy. Una acción no podrá seleccionarse exclusivamente por su menor coste esperado cuando existan evidencias insuficientes para justificarla o cuando incumpla las condiciones necesarias para su ejecución.
 
 El escalado se considera la estrategia de abstención por defecto. Las intervenciones locales requieren evidencia positiva de su idoneidad, mientras que la intervención humana requiere evidencia de su necesidad.
+
+Limitaciones principales
+- Un local-fix incorrecto resulta más barato que un escalado correcto.
+- Un retry incorrecto sobre lint, infra, flaky o unknown no recibe penalización.
+- No se contabiliza el coste del escalado posterior cuando una intervención local fracasa.
+- La acción de referencia (expected_action) no interviene en el cálculo económico.
+- No se contabilizan los costes de inferencia, entrenamiento ni mantenimiento.
 
 #### Reduccion de costes / Discusion
 
