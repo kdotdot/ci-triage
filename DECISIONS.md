@@ -94,7 +94,7 @@ Un fallo flaky puede admitir tanto retry como escalate. El primero puede ser eco
 
 Asimismo, un fallo lint puede admitir una corrección mecánica cuya ejecución dependa de las capacidades del consumidor.
 
-La elegibilidad de una acción no garantiza su viabilidad operacional ni la resolución efectiva del fallo. Estas restricciones se abordan en la sección 3.4.
+La elegibilidad de una acción no garantiza su viabilidad operacional ni la resolución efectiva del fallo.
 
 ### Curación
 
@@ -182,6 +182,10 @@ RTK agrupa, reescribe o resume información. Recuperar las referencias pasaria a
 <!-- Problema de clasificacion -->
 
 ### Clasificador determinista
+
+La versión inicial del clasificador determinista presentaba una cobertura diagnóstica del 14,53 % y un Macro-F1 de 0,1678 sobre TRAIN, reflejando un comportamiento excesivamente conservador.
+
+Tras ampliar el catálogo de reglas diagnósticas, introducir mecanismos de detección de inestabilidad y modificar la resolución de conflictos entre evidencias, la cobertura aumentó hasta el 30,80 % y el Macro-F1 hasta 0,2939.
 
 ### Clasificadores neuronales
 
@@ -349,6 +353,7 @@ Frontera	—	—	—	—	—	—	—
 La configuración frontera representa una referencia diagnóstica, pero no es candidata para producción bajo la restricción de inferencia local.
 
 
+
 # 4. Resultados y Discusion
 
 # 5. Conclusiones
@@ -397,6 +402,20 @@ tres niveles de suficiencia:
 
 Los logs contienen una cantidad considerable de información redundante e irrelevante. Aunque, dependiendo del objetivo, puede resultar conveniente descartar determinados tipos de información, la mera eliminación de contenido redundante e irrelevante podría suponer una reducción muy significativa del número de tokens sin comprometer la información de interés.
 
+El objetivo económico de ci-triage consiste en minimizar el coste esperado de la gestión de fallos de integración continua, sujeto a las restricciones de seguridad establecidas en el enunciado.
+
+La estrategia de referencia consiste en el escalado sistemático de los fallos al modelo frontera, con un coste de 120 € por cada 100 fallos según el modelo de costes original.
+
+Sin embargo, dicho modelo presenta determinadas ambigüedades. En particular, una corrección local incorrecta tiene un coste inferior al de un escalado correcto, determinados reintentos incorrectos no reciben penalización y el escalado de fallos que requieren intervención humana no contabiliza explícitamente el coste de dicha intervención.
+
+Estas características pueden generar incentivos económicos incompatibles con los objetivos operativos del sistema.
+
+Asimismo, se introduce una configuración oráculo, que selecciona la acción anotada para cada muestra. Esta configuración permite estimar el margen de mejora económica disponible en el dataset y contextualizar los resultados obtenidos por los distintos sistemas de diagnóstico.
+
+La optimización económica estará subordinada a las restricciones operativas de la DecisionPolicy. Una acción no podrá seleccionarse exclusivamente por su menor coste esperado cuando existan evidencias insuficientes para justificarla o cuando incumpla las condiciones necesarias para su ejecución.
+
+El escalado se considera la estrategia de abstención por defecto. Las intervenciones locales requieren evidencia positiva de su idoneidad, mientras que la intervención humana requiere evidencia de su necesidad.
+
 #### Reduccion de costes / Discusion
 
 - Evitar 'escalate' innecesarios
@@ -414,6 +433,16 @@ La clasificación como lint no demuestra que podamos corregirlo automáticamente
 Hace falta mas informacion sobre correcciones soportadas
 
 Tenemos pocas muestras, por lo que existe un riesgo considerable de sobreajuste.
+
+Primera: el margen económico disponible es reducido.
+
+El 14,25 % del dataset presenta oportunidades de actuación local según las anotaciones. Esto limita considerablemente el ahorro alcanzable.
+
+Segunda: la confianza del modelo neuronal no está calibrada.
+El modelo local devuelve actualmente confidence=1.0
+
+Tercera: evaluamos recomendaciones de actuación, no resoluciones efectivas.
+La adecuación de retry y local-fix se estima mediante las anotaciones de referencia. No podemos garantizar que estas acciones resuelvan los fallos históricos.
 
 ## Trabajo futuro
 

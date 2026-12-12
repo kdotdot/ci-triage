@@ -261,6 +261,18 @@ Se usa la intersección con la selección actual; una intersección vacía es un
 Los pipelines locales tienen un grupo adicional `frontier_subset` para comparar el
 mismo conjunto. La referencia no recibe latencia ni memoria local ficticias.
 
+## Evaluacion modelo frontera
+```
+make eval-frontier EVAL_SPLIT=eval \
+  EVAL_ARGS='--send --frontier-dir evaluation/references/flash-lite --model google/gemini-3.5-flash-lite'
+```
+
+```
+make eval EVAL_SPLIT=eval \
+  EVAL_OUTPUT=evaluation/results/flash-lite \
+  EVAL_ARGS='--frontier-only --frontier-dir evaluation/references/flash-lite'
+```
+
 ## Notebooks
 
 `notebooks/overview.ipynb` compara calidad, coste, seguridad, compresión y rendimiento.

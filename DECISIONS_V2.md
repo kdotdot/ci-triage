@@ -88,15 +88,92 @@ La `DecisionPolicy` es responsable de transformar la propuesta del `Diagnoser` e
 
 Esta separación permite distinguir entre la naturaleza del fallo y la viabilidad de su resolución local, evitando que el diagnóstico quede innecesariamente condicionado por una configuración específica del entorno de ejecución.
 
-En consecuencia, el éxito de `ci-triage` no se medirá por su capacidad para resolver errores, sino por su capacidad para diagnosticarlos correctamente, seleccionar acciones apropiadas y reducir la dependencia de modelos frontera sin derivar fallos que requieren escalado hacia estrategias locales inadecuadas.
+En consecuencia, el éxito de `ci-triage` no se medirá por su capacidad para resolver errores, sino por su creducir la dependencia de modelos frontera sin derivar fallos que requieren escalado hacia estrategias locales inadecuadas.
+apacidad para diagnosticarlos correctamente, seleccionar acciones apropiadas y reducir la dependencia de modelos frontera sin derivar fallos que requieren escalado hacia estrategias locales inadecuadas.
 
 # 2. Metodología
 
+Tenemos que determinar experimentalmente cuál es el sistema de menor complejidad capaz de reducir el coste del triage de CI sin incumplir las restricciones operativas y de seguridad. No simplemente entrenar un modelo local para clasificar logs de CI. La complejidad debe estar justificada por el valor incremental que aporta.
+
+La incorporación de mecanismos adicionales de compresión, inferencia neuronal o ajuste supervisado deberá justificarse mediante el valor incremental que aporten respecto a alternativas más simples.
+
 ## Hipotesis
 
-H1	Una proporción de los fallos de CI admite acciones automáticas que evitan la intervención del agente frontera.
-H2	Es posible reducir sustancialmente el contexto sin degradar significativamente la capacidad diagnóstica.
-H3	Las reglas deterministas son suficientes para identificar determinadas clases de fallos y seleccionar acciones eficientes.
-H4	Un modelo local preentrenado aporta valor incremental respecto a las reglas deterministas.
-H5	El ajuste del modelo local mejora su rendimiento operacional respecto al modelo sin ajustar.
-H6	Existe al menos una configuración de triage que reduce el coste respecto al escalado sistemático y cumple las restricciones establecidas.
+H1 — Es posible alcanzar una mediana de reducción relativa de tokens por log de al menos el 90 %, con una pérdida absoluta de Macro-F1 en la clasificación de causas no superior a 0,05
+
+H2 — Un sistema basado exclusivamente en reglas deterministas reduce el coste esperado respecto al escalado sistemático*.
+
+H3 — Un modelo local con prompting reduce el coste esperado extendido respecto al sistema basado exclusivamente en reglas deterministas*.
+
+H4 — Ajuste supervisado: El ajuste supervisado del modelo local reduce el coste esperado extendido respecto al mismo modelo sin ajustar, manteniendo constantes las restantes condiciones experimentales*.
+
+\* y manteniendo la tasa de reintentos sobre fallos reales dentro del límite del 3 %
+
+## Adquisición de datos
+
+La composición final, las distribuciones y los comandos de generación se documentan en data/DATASHEET.md.
+
+### Muestreo
+
+Se descargan logs públicos de GitHub Actions y sus metadatos mediante la API. Se selecciona como máximo un job por run. Ante la escasez de muestras lint y flaky, se realiza una adquisición dirigida para reforzar estas clases.
+
+No se conoce la distribución real de fallos de la empresa. El objetivo no es construir un dataset artificialmente equilibrado, sino representar una diversidad suficiente de mecanismos de fallo.
+
+### Etiquetado
+
+Se utiliza un modelo frontera como profesor, complementado con anotación y verificación humana bajo los mismos criterios.
+
+Los inputs superiores a 1 MB se omiten durante el etiquetado remoto, sin truncarlos, y pueden anotarse manualmente.
+
+El etiquetado se realiza sobre los logs originales y sus metadatos, independientemente del preprocesador de inferencia.
+
+### Ambigüedad de las causas
+
+Las categorías del enunciado presentan ambigüedades, particularmente entre build, test, infra y flaky.
+
+Un test mal diseñado no es necesariamente flaky. Tampoco el éxito de un intento posterior con el mismo código demuestra por sí solo que el fallo sea atribuible a la inestabilidad del test.
+
+Ejemplo real del dataset de Vite:
+
+```
+FAIL playground/hmr/__tests__/hmr.spec.ts
+Error: Timeout waiting for browser logs.
+Waiting for: /hot updated/
+```
+
+El timeout puede deberse a un defecto funcional, un problema de sincronización del test, un fallo de infraestructura o un problema de construcción. El mensaje describe la manifestación, pero no establece la causa.
+
+Ante la ausencia de evidencia adicional, se utiliza unknown. Se prioriza la fiabilidad de las etiquetas frente a la especificidad diagnóstica, lo que explica parcialmente la elevada representación de esta clase.
+
+### Ambigüedad de las acciones de referencia
+
+La etiqueta de acción no constituye necesariamente una verdad absoluta equivalente a la etiqueta de causa.
+
+Un fallo flaky puede admitir tanto retry como escalate. El primero puede ser económicamente preferible, pero eso no convierte automáticamente al segundo en incorrecto.
+
+Asimismo, un fallo lint puede admitir una corrección mecánica cuya ejecución dependa de las capacidades del consumidor.
+
+La elegibilidad de una acción no garantiza su viabilidad operacional ni la resolución efectiva del fallo.
+
+### Curación
+
+Objetivos:
+
+- Reducir la redundancia diagnóstica.
+- Preservar la diversidad de mecanismos de fallo.
+- Mejorar la representación relativa de las clases minoritarias.
+- Reducir la sobrerrepresentación de determinados repositorios.
+
+Se identifican familias diagnósticas mediante similitud de Jaccard sobre los tokens normalizados de rootCause y las líneas originales referidas en evidenceLines.
+
+Tras varias iteraciones de análisis de sensibilidad y revisión humana, se establece un máximo de dos muestras por familia. Se prioriza la cobertura de acciones y la conservación de anotaciones revisadas por humanos.
+
+El dataset curado se materializa de forma independiente, conservando los logs originales, las anotaciones vigentes, los metadatos y la trazabilidad.
+
+### Split
+
+Se establece una división TRAIN/EVAL del 75/25, posterior al etiquetado y la curación.
+
+La estratificación considera causa, acción, combinación causa/acción, repositorio y revisión humana.
+
+Las particiones quedan congeladas. La selección de configuraciones y el desarrollo posterior se realizan exclusivamente sobre TRAIN.

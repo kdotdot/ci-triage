@@ -1,0 +1,3 @@
+# Complete production pipelines, evaluated sequentially.
+seed = 42
+pipelines = ["positive-rules"]
