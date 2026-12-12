@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import sqlite3
+from itertools import islice
 from pathlib import Path
 
 from ci_triage.contracts import AnnotationRecord, TriageRequest
@@ -40,10 +41,11 @@ class Snapshot:
     def close(self):
         self.db.close()
 
-    def prepare(self, loader, split, sample_ids, seed):
+    def prepare(self, loader, split, sample_ids, seed, *, limit=None):
         self.seed = seed
         fingerprint = hashlib.sha256()
-        for request, record in loader.iter_samples(split, sample_ids=sample_ids):
+        samples = loader.iter_samples(split, sample_ids=sample_ids)
+        for request, record in islice(samples, limit):
             request_json = canonical(request.model_dump(mode="json", by_alias=True))
             record_json = canonical(record.model_dump(mode="json"))
             identity = {

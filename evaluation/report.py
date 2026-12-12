@@ -6,7 +6,8 @@ import fcntl
 import json
 from pathlib import Path
 
-from .metrics import report_groups, rescore, summarize
+from .metrics import compare_frontier, report_groups, rescore, summarize
+from .reference import VARIANTS
 from .storage import read_predictions, write_json
 
 
@@ -36,6 +37,11 @@ def summary_row(name, group, stats, metadata, complete):
         "cost_min_per_100_eur": decision.get("cost_min_per_100_eur"),
         "cost_max_per_100_eur": decision.get("cost_max_per_100_eur"),
         "cost_scenario_per_100_eur": decision.get("cost_scenario_per_100_eur"),
+        "api_credits": stats.get("api", {}).get("cost"),
+        "api_credits_known": stats.get("api", {}).get("cost_known"),
+        "api_prompt_tokens": stats.get("api", {}).get("prompt_tokens"),
+        "api_completion_tokens": stats.get("api", {}).get("completion_tokens"),
+        "remote_p95_ms": stats["phase_ms"].get("remote_ms", {}).get("p95"),
         "p95_ms": p95,
         "p95_within_10s": p95 <= 10000 if local and complete and not stats["failed"] and p95 is not None else None,
         "peak_rss_bytes": memory,
@@ -64,6 +70,7 @@ def _regenerate(output, *, local_fix_success_rate=None):
         raise ValueError("Report regeneration requires schema_version 3")
     rate = local_fix_success_rate if local_fix_success_rate is not None else run["config"]["local_fix_success_rate"]
     comparison = []
+    frontier = {}
     reference_ids = set(run.get("frontier_sample_ids", []))
     for name in run["experiments"]:
         directory = output / "end_to_end" / name
@@ -76,6 +83,8 @@ def _regenerate(output, *, local_fix_success_rate=None):
         if len(set(actual_ids)) != len(actual_ids) or set(actual_ids) - expected_ids:
             raise ValueError(f"Invalid prediction IDs in {directory}")
         complete = set(actual_ids) == expected_ids
+        if complete and name in VARIANTS and metadata.get("kind") == "frontier":
+            frontier[name] = rows
         groups = report_groups(rows)
         if reference_ids and metadata.get("kind") != "frontier":
             groups["frontier_subset"] = summarize([r for r in rows if r["sampleId"] in reference_ids])
@@ -114,14 +123,20 @@ def _regenerate(output, *, local_fix_success_rate=None):
             "human_intervention_rate": 0.0,
         }
     )
-    write_json(output / "summary.json", comparison)
-    csv_path = output / "summary.csv.tmp"
-    with csv_path.open("w", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, fieldnames=list(comparison[0]))
-        writer.writeheader()
-        writer.writerows(comparison)
-    csv_path.replace(output / "summary.csv")
+    if frontier.keys() == VARIANTS.keys():
+        write_table(output, "frontier_comparison", compare_frontier(frontier))
+    write_table(output, "summary", comparison)
     return comparison
+
+
+def write_table(output, name, rows):
+    write_json(output / f"{name}.json", rows)
+    csv_path = output / f"{name}.csv.tmp"
+    with csv_path.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    csv_path.replace(output / f"{name}.csv")
 
 
 def print_table(rows):

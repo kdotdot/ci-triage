@@ -1,4 +1,5 @@
 evaluation/results/
+evaluation/references/
 
 .vscode/*
 !.vscode/settings.json

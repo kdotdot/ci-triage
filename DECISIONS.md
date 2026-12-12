@@ -123,6 +123,29 @@ Las particiones quedan congeladas. La selección de configuraciones y el desarro
 
 ## 3.2 Compresión de contexto: Extraer información relevante del log
 
+Distinguimos cinco tipos de informacion dentro de los logs:
+1. **Diagnostica**: Permite determinar la causa del fallo. E.g.:
+
+`TypeError: Expected number, received string.`
+
+2. **Resolutiva**: Permite resolver el fallo. E.g.:
+
+`Convert the argument to number using Number(value).`
+
+3. **Contextual**: Proporciona información sobre las circunstancias del fallo. E.g.:
+
+`Function: calculatePrice`
+
+4. Redundante: Informacion duplicada. E.g.:
+
+`Received string instead of number.`
+
+5. Irrelevante: Lineas no informativas. E.g.:
+
+`[██████████░░░░░░░░░░] 50% completed`
+
+Los logs contienen una cantidad considerable de información redundante e irrelevante. Aunque, dependiendo del objetivo, puede resultar conveniente descartar determinados tipos de información, la mera eliminación de contenido redundante e irrelevante podría suponer una reducción muy significativa del número de tokens sin comprometer la información de interés.
+
 El pre-procesador debe reducir la cantidad de ruido (lineas que no aportan informacion) sin perder informacion diagnostica (y resolutiva) sobre la causa del problema. Es necesario que conserve la trazabilidad del log original.
 
 Dado que los logs pueden alcanzar varios MB y existen restricciones estrictas de memoria y latencia, se introduce un preprocesador para reducir el contexto de entrada. Esta decisión busca hacer viable la inferencia local sin recurrir a técnicas de procesamiento más complejas, como el procesamiento por fragmentos o la extracción incremental.
@@ -372,6 +395,7 @@ tres niveles de suficiencia:
 - Suficiencia tecnológica: el modelo local ofrece mejoras respecto a las reglas deterministas.
 - Suficiencia empresarial: las mejoras justifican los costes de implementación, mantenimiento, entrenamiento y operación.
 
+Los logs contienen una cantidad considerable de información redundante e irrelevante. Aunque, dependiendo del objetivo, puede resultar conveniente descartar determinados tipos de información, la mera eliminación de contenido redundante e irrelevante podría suponer una reducción muy significativa del número de tokens sin comprometer la información de interés.
 
 #### Reduccion de costes / Discusion
 
@@ -406,3 +430,5 @@ Una arquitectura discriminativa con dos cabezas (Cause y Action) sería una alte
 La confianza del modelo local siempre es 1.0. Estudiar como producir valores de confianza.
 
 Separar datos de evaluacion (no test) para el fine-tuning en lugar de utilizar 3 epochs independientemente de lo que ocurra...
+
+- **RQ2**	¿Cuánto contexto se puede eliminar sin perder evidencia **diagnóstica, contextual y resolutiva**?.

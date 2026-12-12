@@ -6,3 +6,10 @@ pipelines = ["positive-rules", "qwen3-base", "qwen3-tuned"]
 # local_fix_success_rate = 0.8
 # Optional saved frontier reference; no API calls during evaluation:
 # frontier_reference = "../references/frontier.json"
+
+# Only evaluation.frontier --send can contact OpenRouter.
+[frontier]
+directory = "../references"
+model = "openai/gpt-6-luna"
+max_tokens = 4096
+compression_max_tokens = 4096

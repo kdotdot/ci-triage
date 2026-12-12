@@ -10,10 +10,10 @@ Dataset de logs públicos de GitHub Actions para entrenar y evaluar sistemas de 
 | Repositorios open source | 10 |
 | Ecosistemas | TypeScript/JavaScript, Python, Rust (entre otros) |
 | Etiquetas revisadas manualmente | 128 (33,2 %) |
-| Familias diagnósticas estimadas | 324 |
-| Tamaño de los logs | 94,1 MB |
 | Líneas de log (mediana / máximo) | 628,5 / 28.931 |
-| Periodo de creación de las ejecuciones (UTC) | 08/09/2026–07/12/2026 |
+<!-- | Familias diagnósticas estimadas | 324 | -->
+<!-- | Tamaño de los logs | 94,1 MB | -->
+<!-- | Periodo de creación de las ejecuciones (UTC) | 08/09/2026–07/12/2026 | -->
 
 Se cumplen los mínimos del enunciado: 300 logs, cinco repositorios, dos ecosistemas (incluido TypeScript) y 100 anotaciones revisadas por el autor.
 
@@ -37,7 +37,7 @@ Los ecosistemas son orientativos: los repositorios pueden utilizar varios lengua
 
 
 
-### Flaky 
+### Flaky
 
 Un fallo producido por un comportamiento inestable en la ejecución de una prueba, en el que el mismo código puede generar resultados diferentes bajo condiciones aparentemente equivalentes, sin evidencia suficiente de un defecto en el código de producción.
 

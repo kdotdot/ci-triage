@@ -9,7 +9,7 @@ EVAL_OUTPUT ?= evaluation/results/production_$(EVAL_SPLIT)
 EVAL_HISTORY ?= --assume-first-triage
 EVAL_ARGS ?=
 
-.PHONY: help setup deps data models serve test eval \
+.PHONY: help setup deps data models serve test eval eval-frontier \
         eval-dev check verify deps-client build-client \
 		test-client check-client test-unit test-integration \
 		test-coverage format format-check lint lint-fix \
@@ -22,6 +22,7 @@ help:
 	@echo "make eval     Run evaluation (TRAIN by default; EVAL_SPLIT=eval for final evaluation)"
 	@echo "             EVAL_CONFIG=path.toml EVAL_OUTPUT=new-directory EVAL_ARGS='...'"
 	@echo "make eval-dev Run evaluation on TRAIN"
+	@echo "make eval-frontier  Preview three frontier inputs per sample offline (send only with --send)"
 
 setup: deps
 	$(MAKE) data
@@ -52,6 +53,10 @@ test:
 eval:
 	$(PYTHON) -m evaluation.runner --config "$(EVAL_CONFIG)" \
 		--split "$(EVAL_SPLIT)" --output "$(EVAL_OUTPUT)" $(EVAL_HISTORY) $(EVAL_ARGS)
+
+eval-frontier:
+	$(PYTHON) -m evaluation.frontier --config "$(EVAL_CONFIG)" \
+		--split "$(EVAL_SPLIT)" $(EVAL_HISTORY) $(EVAL_ARGS)
 
 eval-dev:
 	$(MAKE) eval EVAL_SPLIT=train

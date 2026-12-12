@@ -133,11 +133,99 @@ Calidad, costes y latencias usan llamadas válidas; consulta siempre N y errores
 El runner llama directamente al pipeline: no convierte errores en el fallback del
 servicio. Los errores impiden afirmar cumplimiento de seguridad o latencia.
 
-## Referencia frontera guardada
+## Comparar los tres compresores con un modelo frontera
+
+`make eval-frontier` prepara las entradas **sin red por defecto**. Usa el tokenizador
+GGUF de `positive-rules` en modo vocabulario. El ensayo local no requiere clave,
+no genera predicciones y muestra tokens del log numerado según Qwen. El proveedor
+puede usar otro tokenizador y además recibe el prompt, el JSON y el esquema.
+
+```bash
+make eval-frontier EVAL_SPLIT=train EVAL_ARGS='--dry-run --limit 5'
+make eval-frontier EVAL_SPLIT=eval EVAL_ARGS='--dry-run'
+```
+
+| Experimento | Compresor | Entrada |
+|---|---|---|
+| `identity-frontier` | `IdentityCompressor` | Todas las líneas numeradas, sin normalización ni recorte |
+| `head-tail-frontier` | `BaseCompressor` | Inicio y final normalizados, hasta 4096 tokens |
+| `positive-frontier` | `PositiveRuleCompressor` | Selección por reglas, hasta 4096 tokens |
+
+En cada caso se serializa el mismo `TriageRequest` con sus alias públicos. Solo
+cambia `log`. El modelo recibe `repo`, `ciProvider`, `headSha`, `jobName`, `log` y
+`previousAttempts`. Las anotaciones, el ID de muestra y los metadatos de revisión
+quedan fuera. Se conserva la numeración original. Solo se aceptan evidencias
+visibles, únicas y ordenadas. El evaluador recupera su texto literal del log y
+puntúa la acción propuesta, incluidas posibles infracciones de la política.
+
+El bloque `[frontier]` de `configs/production.toml` fija el modelo, el presupuesto
+de compresión y el límite de salida. Las tres variantes comparten el prompt
+`prompts/frontier_triage_v1.md` y los parámetros de generación. El modelo por
+defecto coincide con el profesor de `data/003-openrouter-label-dataset.py`.
+Prioriza `human_reviewed` al interpretar los resultados. Para usar otro modelo,
+añade `--model PROVEEDOR/MODELO` al generador y usa otro directorio de referencias.
+
+### Generación remota opcional
+
+Solo `--send` envía datos a OpenRouter y puede generar cargos. Requiere
+`OPENROUTER_API_KEY` en el entorno. Revisa antes si los logs, metadatos e
+historial pueden salir del equipo. Identity puede superar el contexto del modelo.
+`--max-log-tokens N` omite las entradas que excedan N tokens locales y las marca
+como `log_token_limit`. Usa el mismo límite en el ensayo para anticipar las
+exclusiones. Sin esa opción se intenta enviar el log completo de Identity.
+
+```bash
+# Ejemplos con coste. Cada muestra puede generar tres llamadas.
+make eval-frontier EVAL_SPLIT=train EVAL_ARGS='--send --limit 5 --frontier-dir evaluation/references/pilot'
+make eval-frontier EVAL_SPLIT=eval EVAL_ARGS='--send'
+```
+
+El generador guarda `run.json` y `predictions.jsonl` en
+`evaluation/references/<split>/` o en la ruta exacta de `--frontier-dir`.
+Guarda hashes, modelo, proveedor, consumo, tiempos, evidencias y resultados.
+Repite el comando para reanudar con los mismos datos, historial y parámetros.
+Cada fila guardada se reutiliza, incluidos errores y omisiones. Los códigos
+401, 402, 403 y 429 detienen la ejecución y dejan esa petición pendiente.
+Una interrupción entre el envío y la escritura puede causar un cobro duplicado
+al reanudar. Las filas con error terminan la ejecución con código 2 y quedan
+disponibles para el informe. Para cambiar el experimento elige otra ruta.
+
+### Puntuación local
+
+`make eval` incorpora las referencias del split cuando encuentra su `run.json`.
+Comprueba que se completaron las tres variantes y que coinciden los hashes de
+las peticiones originales. Usa el mismo `EVAL_HISTORY` en ambos comandos.
+`--no-frontier` permite evaluar solo los pipelines locales y `--frontier-only`
+puntúa las referencias sin cargar modelos. Ambas opciones funcionan sin red.
+
+```bash
+make eval EVAL_SPLIT=eval EVAL_OUTPUT=evaluation/results/frontier_eval EVAL_ARGS='--frontier-only'
+make eval EVAL_SPLIT=eval EVAL_OUTPUT=evaluation/results/combined_eval
+```
+
+`summary.csv` y `summary.json` separan el coste de las acciones en euros por
+100 casos del consumo de la API en créditos. Si faltan datos de uso, el total
+correspondiente queda en `null`. Los subtotales conocidos aparecen en
+`metrics.json`, incluidos los consumos de respuestas inválidas. El p95 remoto
+se informa por separado del p95 local.
+
+`frontier_comparison.csv` y `frontier_comparison.json` comparan cada compresor
+con Identity sobre los mismos casos válidos en las tres variantes. Si el proveedor
+devuelve modelos distintos para un mismo caso, el informe lo excluye de la
+comparación y lo contabiliza en `model_mismatches`. Las tablas incluyen
+el número de exclusiones, diferencias de accuracy y macro-F1 (variante menos
+Identity), acuerdos de causa y acción, aciertos perdidos y recuperados, y ahorro
+de tokens de entrada y créditos (Identity menos variante). Cada ahorro indica
+cuántos pares tienen consumo conocido. Revisa las exclusiones porque los logs
+más largos pueden quedar fuera de la comparación. Los informes distinguen
+`all`, `human_reviewed` y `unreviewed`.
+
+## Referencia individual compatible con el formato anterior
 
 El enunciado pide una cuarta referencia. Se admite un archivo externo de predicciones
 obtenidas previamente, sin llamar a APIs durante `make eval`. No se incluyen resultados
-inventados. Añade a `production.toml`:
+inventados. Añade esta clave al nivel raíz de `production.toml`, antes de `[frontier]`.
+Tiene prioridad sobre la detección automática del directorio.
 
 ```toml
 frontier_reference = "../references/frontier.json"

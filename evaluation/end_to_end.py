@@ -11,11 +11,15 @@ from .metrics import make_compression_metrics
 
 
 def evaluate(request, *, pipeline, **_):
-    original = request.log.splitlines()
     trace = PipelineTrace()
     start = perf_counter()
     result = pipeline.run(request, trace=trace) if isinstance(pipeline, TriagePipeline) else pipeline.run(request)
     elapsed = (perf_counter() - start) * 1000
+    return result_outcome(request, result, trace, elapsed)
+
+
+def result_outcome(request, result, trace=None, elapsed=None):
+    original = request.log.splitlines()
     result = TriageResult.model_validate(result)
     for evidence in result.evidence:
         if not 1 <= evidence.line <= len(original) or original[evidence.line - 1] != evidence.text:
@@ -26,8 +30,8 @@ def evaluate(request, *, pipeline, **_):
         evidence_lines=[e.line for e in result.evidence],
         root_cause=result.summary,
     )
-    details = dict(trace.timings)
-    if trace.compressed is not None:
+    details = dict(trace.timings) if trace else {}
+    if trace and trace.compressed is not None:
         rendered = trace.compressed.render()
         details.update(
             compression=make_compression_metrics(
@@ -40,14 +44,14 @@ def evaluate(request, *, pipeline, **_):
             selected_lines=[line.line_number for line in trace.compressed.get_original_lines()],
         )
     return Outcome(
-        compressed=trace.compressed,
+        compressed=trace.compressed if trace else None,
         diagnosis=diagnosis,
         action=result.action,
         result=result,
         details={
             **details,
             "latency_ms": elapsed,
-            "reported_latency_ms": result.latency_ms,
+            **({"reported_latency_ms": result.latency_ms} if trace else {}),
             "model": result.model.model_dump(),
             "evidence": [e.model_dump() for e in result.evidence],
             "summary": result.summary,

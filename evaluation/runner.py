@@ -14,7 +14,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
-from types import SimpleNamespace
 from uuid import uuid4
 
 import numpy as np
@@ -27,9 +26,9 @@ from ci_triage.models import Split
 from ci_triage.paths import DATASETS_DIR
 
 from .config import Suite
-from .end_to_end import evaluate
+from .end_to_end import evaluate, result_outcome
 from .metrics import score
-from .reference import FrontierReference
+from .reference import VARIANTS, FrontierReference, SavedPrediction, read_frontier
 from .report import print_table, regenerate
 from .resources import MemoryMonitor
 from .storage import Snapshot, append_prediction, canonical, digest, file_hash, read_predictions, write_json
@@ -93,6 +92,33 @@ def verify_prefix(rows, identities):
             raise ValueError("Saved predictions do not match dataset order/identity")
 
 
+def evaluate_sample(request, record, pipeline, prediction, rate):
+    details = prediction.details() if isinstance(prediction, SavedPrediction) else {}
+    if isinstance(prediction, SavedPrediction) and prediction.error_type:
+        return {**details, "status": "error", "error_type": prediction.error_type, "error": prediction.error_type}
+    start = perf_counter()
+    try:
+        if prediction is None:
+            outcome = evaluate(request, pipeline=pipeline)
+        else:
+            outcome = result_outcome(request, prediction.result)
+        elapsed = (perf_counter() - start) * 1000
+        details["evaluation_overhead_ms"] = max(0, elapsed - (outcome.details["latency_ms"] or 0))
+        start_score = perf_counter()
+        outcome.details.update(details)
+        row = score(outcome, request, record, rate)
+        row["scoring_ms"] = (perf_counter() - start_score) * 1000
+        return row
+    except Exception as exc:
+        return {
+            **details,
+            "status": "error",
+            "error_type": type(exc).__name__,
+            "error": str(exc),
+            "failed_call_ms": (perf_counter() - start) * 1000,
+        }
+
+
 def run_pipeline(spec, snapshot, directory, session_id, rate, progress, reference=None):
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "predictions.jsonl"
@@ -145,33 +171,9 @@ def run_pipeline(spec, snapshot, directory, session_id, rate, progress, referenc
                     if position <= len(saved):
                         continue
                     seed_everything(identity["seed"])
-                    row = {**identity, "session_id": session_id}
-                    start = perf_counter()
-                    try:
-                        target = pipeline
-                        if reference is not None:
-                            result = reference[record.sampleId].result
-                            target = SimpleNamespace(run=lambda _, result=result: result)
-                        outcome = evaluate(request, pipeline=target)
-                        session_elapsed = (perf_counter() - start) * 1000
-                        outcome.details["evaluation_overhead_ms"] = max(
-                            0, session_elapsed - outcome.details["latency_ms"]
-                        )
-                        if reference is not None:
-                            outcome.details["latency_ms"] = None
-                            outcome.details.pop("reported_latency_ms", None)
-                        start_score = perf_counter()
-                        row.update(score(outcome, request, record, rate))
-                        row["scoring_ms"] = (perf_counter() - start_score) * 1000
-                    except Exception as exc:
-                        row.update(
-                            status="error",
-                            error_type=type(exc).__name__,
-                            error=str(exc),
-                            failed_call_ms=(perf_counter() - start) * 1000,
-                        )
-                    # Release the compressed log before processing the next input.
-                    outcome = None
+                    prediction = reference[record.sampleId] if reference is not None else None
+                    result = evaluate_sample(request, record, pipeline, prediction, rate)
+                    row = {**identity, "session_id": session_id, **result}
                     append_prediction(file, row)
                     session["new_predictions"] += 1
                     if monitor is not None:
@@ -196,10 +198,21 @@ def evaluate_suite(
     history_description=None,
     resume=False,
     progress=None,
+    frontier_dir=None,
+    frontier_only=False,
+    no_frontier=False,
 ):
-    selected = suite.experiments(experiments)
-    if any(p.name in {"frontier", "always-escalate"} for p in selected):
-        raise ValueError("Pipeline names frontier and always-escalate are reserved for references")
+    if frontier_only and (experiments or no_frontier) or no_frontier and frontier_dir:
+        raise ValueError("Incompatible experiment and frontier options")
+    selected = [] if frontier_only else suite.experiments(experiments)
+    if any(p.name in {"frontier", "always-escalate", *VARIANTS} for p in selected):
+        raise ValueError("Pipeline name reserved for references")
+    if not no_frontier and not frontier_dir and not suite.frontier_reference and suite.frontier:
+        default_dir = suite.frontier.directory / split.value
+        if (default_dir / "run.json").exists():
+            frontier_dir = default_dir
+    if frontier_only and not (frontier_dir or suite.frontier_reference):
+        raise ValueError("No saved frontier references found")
     if resume:
         if not (output / "run.json").is_file():
             raise ValueError("Cannot resume without run.json")
@@ -223,10 +236,12 @@ def evaluate_suite(
         if file_hash(manifest) != manifest_hash:
             raise ValueError("Frozen manifest changed during preparation")
         identities = snapshot.identities()
-        reference, reference_info = None, None
-        if suite.frontier_reference:
+        references, reference_info = {}, None
+        if frontier_dir:
+            references, reference_info = read_frontier(frontier_dir, split, identities)
+        elif suite.frontier_reference and not no_frontier:
             bundle = FrontierReference.model_validate_json(suite.frontier_reference.read_bytes())
-            reference = bundle.select(identities)
+            references["frontier"] = bundle.select(identities)
             reference_info = {
                 "sha256": file_hash(suite.frontier_reference),
                 "model": bundle.model.model_dump(),
@@ -242,7 +257,7 @@ def evaluate_suite(
             "split": split.value,
             "manifest_sha256": manifest_hash,
             "dataset_fingerprint": snapshot.fingerprint,
-            "experiments": [p.name for p in selected] + (["frontier"] if reference else []),
+            "experiments": [p.name for p in selected] + list(references),
             "reproducibility": {k: v for k, v in reproducibility.items() if k not in {"git_commit", "git_status"}},
             "frontier_reference": reference_info,
         }
@@ -263,7 +278,7 @@ def evaluate_suite(
                 "history": history_description,
                 "reproducibility": reproducibility,
                 "sessions": [],
-                "frontier_sample_ids": list(reference) if reference else [],
+                "frontier_sample_ids": list(next(iter(references.values()), {})),
             }
         session_id = str(uuid4())
         metadata["sessions"].append(
@@ -287,11 +302,11 @@ def evaluate_suite(
                     suite.local_fix_success_rate,
                     progress,
                 )
-            if reference is not None:
+            for name, reference in references.items():
                 run_pipeline(
                     None,
                     snapshot,
-                    output / "end_to_end/frontier",
+                    output / "end_to_end" / name,
                     session_id,
                     suite.local_fix_success_rate,
                     progress,
@@ -314,20 +329,19 @@ def evaluate_suite(
     return comparison
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def add_dataset_args(parser):
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--dataset-dir", type=Path, default=DATASETS_DIR / "failed_gh_ci")
     parser.add_argument("--split", choices=[s.value for s in Split], required=True)
-    parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--sample-ids", type=Path, help="JSON array of IDs; filters before reading logs")
-    parser.add_argument("--experiment", action="append", help="Pipeline name; repeatable")
-    parser.add_argument("--resume", action="store_true", help="Reuse saved predictions after verifying compatibility")
+    parser.add_argument("--frontier-dir", type=Path, help="Override the split-specific reference directory")
     parser.add_argument("--progress", action=argparse.BooleanOptionalAction, default=None)
     history = parser.add_mutually_exclusive_group(required=True)
     history.add_argument("--assume-first-triage", action="store_true")
     history.add_argument("--history", type=Path)
-    args = parser.parse_args()
+
+
+def dataset_inputs(args, parser):
     histories = json.loads(args.history.read_text()) if args.history else None
     if histories is not None and not isinstance(histories, dict):
         parser.error("--history must contain an object keyed by sampleId")
@@ -339,6 +353,19 @@ def main():
         assume_first_triage=args.assume_first_triage,
         history_provider=(lambda sid: histories[sid]) if histories is not None else None,
     )
+    return loader, ids
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_dataset_args(parser)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--experiment", action="append", help="Pipeline name; repeatable")
+    parser.add_argument("--resume", action="store_true", help="Reuse saved predictions after verifying compatibility")
+    parser.add_argument("--frontier-only", action="store_true", help="Score saved references without local pipelines")
+    parser.add_argument("--no-frontier", action="store_true", help="Ignore saved references")
+    args = parser.parse_args()
+    loader, ids = dataset_inputs(args, parser)
     rows = evaluate_suite(
         Suite.read(args.config),
         loader=loader,
@@ -347,6 +374,9 @@ def main():
         config_path=args.config,
         sample_ids=ids,
         experiments=args.experiment,
+        frontier_dir=args.frontier_dir,
+        frontier_only=args.frontier_only,
+        no_frontier=args.no_frontier,
         resume=args.resume,
         progress=args.progress,
         history_description={

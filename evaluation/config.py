@@ -22,12 +22,21 @@ class ConfiguredPipeline(BaseModel):
         return build_pipeline(self.config)
 
 
+class FrontierConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    directory: Path
+    model: str = Field(min_length=1)
+    max_tokens: int = Field(gt=0)
+    compression_max_tokens: int = Field(gt=0)
+
+
 class Suite(BaseModel):
     model_config = ConfigDict(extra="forbid")
     seed: int = Field(default=42, ge=0, le=2**32 - 1)
     pipelines: list[str] = Field(min_length=1)
     local_fix_success_rate: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)] | None = None
     frontier_reference: Path | None = None
+    frontier: FrontierConfig | None = None
 
     @model_validator(mode="after")
     def unique_names(self):
@@ -46,6 +55,9 @@ class Suite(BaseModel):
         ]
         if data.get("frontier_reference"):
             data["frontier_reference"] = (path.parent / Path(data["frontier_reference"]).expanduser()).resolve()
+        if isinstance(data.get("frontier"), dict) and "directory" in data["frontier"]:
+            directory = Path(data["frontier"]["directory"]).expanduser()
+            data["frontier"]["directory"] = (path.parent / directory).resolve()
         return cls.model_validate(data)
 
     def experiments(self, names=None):

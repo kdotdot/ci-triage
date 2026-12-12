@@ -167,4 +167,8 @@ Qwen base y Qwen ajustado con progreso, compresión, coste, p95 y memoria.
 Usa `EVAL_ARGS='--resume'` con el mismo directorio para continuar una ejecución.
 `uv run --no-sync python -m evaluation.report evaluation/results/production_train_v1`
 regenera los informes sin inferencia. Consulta [evaluación](evaluation/README.md)
-para seleccionar muestras, aportar una referencia frontera y entender las métricas.
+para seleccionar muestras y entender las métricas.
+
+`make eval-frontier EVAL_SPLIT=eval EVAL_ARGS='--dry-run'` prepara las entradas
+de Identity, Head/Tail y Positive Rules sin red. La [guía de evaluación frontera](evaluation/README.md#comparar-los-tres-compresores-con-un-modelo-frontera)
+explica cómo generar referencias con `--send` y puntuarlas después con `make eval`.

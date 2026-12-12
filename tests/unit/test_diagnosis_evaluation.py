@@ -13,7 +13,12 @@ from evaluation.storage import canonical, digest, read_predictions
 
 
 @pytest.fixture
-def dataset(tmp_path: Path) -> Path:
+def dataset(tmp_path: Path, monkeypatch) -> Path:
+    # Keep automatic reference discovery isolated from the user's saved runs.
+    config = tmp_path / "configs/production.toml"
+    config.parent.mkdir()
+    config.write_bytes(CONFIG.read_bytes())
+    monkeypatch.setattr(sys.modules[__name__], "CONFIG", config)
     root = tmp_path / "renamed-snapshot"
     for subdir in ("logs", "annotations", "splits"):
         (root / subdir).mkdir(parents=True)
@@ -368,3 +373,203 @@ def test_report_and_resume_reject_concurrent_writer(backend, dataset, tmp_path):
             regenerate(output)
         with pytest.raises(ValueError, match="Another evaluation"):
             run_suite(dataset, output, experiments=["positive-rules"], resume=True)
+
+
+@pytest.fixture
+def frontier_cli(dataset, tmp_path, monkeypatch):
+    from evaluation.frontier import main as generate
+
+    def run(*extra):
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "frontier",
+                "--config",
+                str(CONFIG),
+                "--dataset-dir",
+                str(dataset),
+                "--split",
+                "train",
+                "--frontier-dir",
+                str(tmp_path / "references"),
+                "--limit",
+                "2",
+                "--no-progress",
+                "--assume-first-triage",
+                *extra,
+            ],
+        )
+        generate()
+
+    return run
+
+
+def test_frontier_dry_run_offline(backend, frontier_cli, tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setattr("requests.Session", lambda: pytest.fail("No network client in dry run"))
+    for args in ([], ["--dry-run"]):
+        frontier_cli(*args)
+        report = json.loads(capsys.readouterr().out)
+        assert report["dry_run"]
+        assert len(report["variants"]) == 3
+        assert all(v["samples"] == 2 and v["log_tokens"] > 0 for v in report["variants"].values())
+    assert not (tmp_path / "references").exists()
+    assert all(model.closed and model.kwargs["vocab_only"] for model in backend.instances)
+
+
+@pytest.fixture
+def simulated_api(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    mock = Mock()
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fake")
+    monkeypatch.setattr("requests.Session.post", mock)
+
+    def answer(cause="type", lines=(2,), tokens=10, cost=0.1, status=200, action="escalate"):
+        content = json.dumps(
+            {
+                "cause": cause,
+                "action": action,
+                "confidence": 0.9,
+                "evidenceLines": list(lines),
+                "summary": "Diagnostic",
+            }
+        )
+        return SimpleNamespace(
+            status_code=status,
+            json=lambda: {
+                "model": "fake-model",
+                "provider": "fake-provider",
+                "choices": [{"finish_reason": "stop", "message": {"content": content}}],
+                "usage": {"cost": cost, "prompt_tokens": tokens, "completion_tokens": 2},
+            },
+        )
+
+    return mock, answer
+
+
+def test_frontier_generation_resume_and_offline_scoring(
+    backend, dataset, frontier_cli, simulated_api, tmp_path, monkeypatch
+):
+    mock, answer = simulated_api
+    directory = tmp_path / "references"
+    original = "2026-01-01T10:00:00Z error TS2322: bad type"
+    (dataset / "logs/train-0.txt").write_text(f"<think>setup\n{original}\n")
+    mock.side_effect = [
+        answer(),
+        answer(status=429),
+        answer(cause="lint", tokens=3, cost=0.03),
+        answer(tokens=4, cost=0.05, action="retry"),
+        answer(cause="build"),
+        answer(lines=(99,)),
+        answer(cause="build", cost=None),
+    ]
+    with pytest.raises(RuntimeError, match="429"):
+        frontier_cli("--send")
+    assert len(read_predictions(directory / "predictions.jsonl")) == 1
+    with pytest.raises(ValueError, match="Incomplete"):
+        run_suite(dataset, tmp_path / "partial", frontier_dir=directory, frontier_only=True)
+    with pytest.raises(ValueError, match="settings changed"):
+        frontier_cli("--send", "--model", "different")
+    for _ in range(2):
+        with pytest.raises(SystemExit) as exc:
+            frontier_cli("--send")
+        assert exc.value.code == 2
+        assert mock.call_count == 7
+    calls = [call.kwargs["json"] for call in mock.call_args_list]
+    request, _ = Dataloader(dataset, assume_first_triage=True).load_sample("train-0", Split.TRAIN)
+    expected = request.model_dump(mode="json", by_alias=True)
+    for i, body in enumerate(calls[:4]):
+        assert body["messages"][0] == calls[0]["messages"][0]
+        content = body["messages"][1]["content"]
+        assert "<think>" not in content
+        expected["log"] = "1 <think>setup\n2 " + (original if not i else "error TS2322: bad type")
+        assert json.loads(content) == expected
+    assert all(instance.closed for instance in backend.instances)
+    monkeypatch.setattr("requests.Session", lambda: pytest.fail("Offline evaluation"))
+    monkeypatch.setattr("llama_cpp.Llama", lambda **_: pytest.fail("Offline import loaded a model"))
+    output = tmp_path / "output"
+    results = run_suite(dataset, output, frontier_dir=directory, frontier_only=True)
+    assert regenerate(output) == results
+    control, base, positive = headline(results)
+    assert control["samples"] == control["successful"] == 2
+    assert base["failed"] == 1 and base["api_credits"] == pytest.approx(0.13)
+    assert positive["api_credits"] is None and positive["api_credits_known"] == 1
+    assert control["p95_ms"] is None and control["remote_p95_ms"] is not None
+    saved = read_predictions(output / "end_to_end/positive-frontier/predictions.jsonl")
+    assert saved[0]["eligibility_violation"]
+    assert saved[0]["evidence"] == [{"line": 2, "text": original}]
+    paired = json.loads((output / "frontier_comparison.json").read_text())
+    assert (output / "frontier_comparison.csv").is_file()
+    assert paired[0]["paired"] == paired[1]["paired"] == 1
+    assert paired[0]["excluded"] == 1 and paired[0]["correct_to_incorrect"] == 1
+    assert paired[0]["delta_accuracy"] == -1 and paired[0]["prompt_tokens_saved"] == 7
+    assert paired[1]["api_credits_saved"] == pytest.approx(0.05)
+    assert paired[1]["action_agreement"] == 0
+    (dataset / "logs/train-0.txt").write_text("different\ninput\n")
+    with pytest.raises(ValueError, match="hash mismatch"):
+        run_suite(dataset, tmp_path / "changed", frontier_dir=directory, frontier_only=True)
+
+
+def test_frontier_limit_preserves_identity_and_reports_exclusions(
+    backend, dataset, frontier_cli, simulated_api, tmp_path
+):
+    mock, answer = simulated_api
+    (dataset / "logs/train-0.txt").write_text("2026-01-01T10:00:00Z setup\nerror\n")
+    mock.return_value = answer()
+    with pytest.raises(SystemExit) as exc:
+        frontier_cli("--send", "--limit", "1", "--max-log-tokens", "20")
+    assert exc.value.code == 2 and mock.call_count == 2
+    output = tmp_path / "output"
+    results = run_suite(dataset, output, frontier_dir=tmp_path / "references", experiments=["positive-rules"])
+    local, identity, base, positive = headline(results)
+    assert local["samples"] == 8 and identity["failed"] == 1
+    assert base["successful"] == positive["successful"] == 1
+    paired = json.loads((output / "frontier_comparison.json").read_text())
+    assert paired[0]["paired"] == 0 and paired[0]["delta_accuracy"] is None
+
+
+def test_frontier_discovery_history_and_remote_failures(
+    backend, dataset, frontier_cli, simulated_api, tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from requests import Timeout
+
+    mock, answer = simulated_api
+    response = answer()
+    different = SimpleNamespace(status_code=200, json=lambda: {**response.json(), "model": "other-model"})
+    mock.side_effect = [
+        answer(),
+        answer(),
+        different,
+        Timeout(),
+        SimpleNamespace(status_code=400, json=lambda: {"error": {"message": "context length"}}),
+        answer(status=413),
+    ]
+    default = tmp_path / "references/train"
+    with pytest.raises(SystemExit) as exc:
+        frontier_cli("--send", "--frontier-dir", str(default))
+    assert exc.value.code == 2 and mock.call_count == 6
+    rows = read_predictions(default / "predictions.jsonl")
+    assert [r["error_type"] for r in rows[-3:]] == ["Timeout", "context_limit", "context_limit"]
+    output = tmp_path / "auto"
+    results = run_suite(dataset, output, frontier_only=True)
+    assert all(r["failed"] == 1 for r in headline(results))
+    paired = json.loads((output / "frontier_comparison.json").read_text())
+    assert paired[0]["model_mismatches"] == 1 and paired[0]["paired"] == 0
+    local = run_suite(dataset, tmp_path / "local", experiments=["positive-rules"], no_frontier=True)
+    assert len(headline(local)) == 1
+    with pytest.raises(ValueError, match="hash mismatch"):
+        evaluate_suite(
+            Suite.read(CONFIG),
+            config_path=CONFIG,
+            split=Split.TRAIN,
+            frontier_only=True,
+            loader=Dataloader(
+                dataset, history_provider=lambda sid: [{"headSha": sid, "cause": "infra", "action": "retry"}]
+            ),
+            output=tmp_path / "different-history",
+        )

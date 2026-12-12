@@ -202,10 +202,19 @@ def summarize(rows):
         "max": max(times) if times else None,
     }
     report["phase_ms"] = {}
-    for key in ("compression_ms", "diagnosis_ms", "decision_ms", "evaluation_overhead_ms", "scoring_ms"):
+    for key in ("compression_ms", "diagnosis_ms", "decision_ms", "evaluation_overhead_ms", "scoring_ms", "remote_ms"):
         values = [r[key] for r in successful if key in r]
         if values:
             report["phase_ms"][key] = {"mean": average(values), "p95": float(np.percentile(values, 95))}
+    if any("usage" in r for r in rows):
+        # A malformed response can still be billed. Include all attempts.
+        attempts = [r for r in rows if r.get("error_type") != "log_token_limit"]
+        report["api"] = {"attempts": len(attempts)}
+        for key in ("cost", "prompt_tokens", "completion_tokens"):
+            values = [r["usage"][key] for r in attempts if r.get("usage", {}).get(key) is not None]
+            report["api"][key] = sum(values) if len(values) == len(attempts) else None
+            report["api"][f"{key}_known"] = len(values)
+            report["api"][f"{key}_subtotal"] = sum(values) if values else None
     compressed = [r for r in successful if "compression" in r]
     if compressed:
         raw = sum(r["compression"]["raw_tokens"] for r in compressed)
@@ -254,9 +263,60 @@ def summarize(rows):
     return report
 
 
-def report_groups(rows):
+def group_rows(rows):
     return {
-        "all": summarize(rows),
-        "human_reviewed": summarize([r for r in rows if r["reviewStatus"] in HUMAN_REVIEWED]),
-        "unreviewed": summarize([r for r in rows if r["reviewStatus"] == "unreviewed"]),
+        "all": rows,
+        "human_reviewed": [r for r in rows if r["reviewStatus"] in HUMAN_REVIEWED],
+        "unreviewed": [r for r in rows if r["reviewStatus"] == "unreviewed"],
     }
+
+
+def report_groups(rows):
+    return {group: summarize(items) for group, items in group_rows(rows).items()}
+
+
+def compare_frontier(experiments):
+    """Measure changes on a single common set of successful requests per group."""
+    baseline = "identity-frontier"
+    indexed = {name: {r["sampleId"]: r for r in rows} for name, rows in experiments.items()}
+    comparison = []
+    for group, rows in group_rows(experiments[baseline]).items():
+        valid = [
+            r["sampleId"] for r in rows if all(by_id[r["sampleId"]]["status"] == "ok" for by_id in indexed.values())
+        ]
+        ids = [sid for sid in valid if len({by_id[sid]["response_model"] for by_id in indexed.values()}) == 1]
+        control = [indexed[baseline][sid] for sid in ids]
+        reference = diagnosis_summary(control)
+        for name, by_id in indexed.items():
+            if name == baseline:
+                continue
+            candidate = [by_id[sid] for sid in ids]
+            scores = diagnosis_summary(candidate)
+            pairs = list(zip(control, candidate, strict=True))
+            outcomes = [
+                (a["predicted_cause"] == a["expected_cause"], b["predicted_cause"] == b["expected_cause"])
+                for a, b in pairs
+            ]
+            result = {
+                "baseline": baseline,
+                "experiment": name,
+                "group": group,
+                "samples": len(rows),
+                "paired": len(ids),
+                "excluded": len(rows) - len(ids),
+                "model_mismatches": len(valid) - len(ids),
+                "delta_accuracy": scores["accuracy"] - reference["accuracy"] if ids else None,
+                "delta_macro_f1": scores["macro_f1_all_labels"] - reference["macro_f1_all_labels"] if ids else None,
+                "cause_agreement": average(a["predicted_cause"] == b["predicted_cause"] for a, b in pairs),
+                "action_agreement": average(a["predicted_action"] == b["predicted_action"] for a, b in pairs),
+                "correct_to_incorrect": outcomes.count((True, False)),
+                "incorrect_to_correct": outcomes.count((False, True)),
+            }
+            for key, label in (("prompt_tokens", "prompt_tokens"), ("cost", "api_credits")):
+                known = [(a["usage"][key], b["usage"][key]) for a, b in pairs]
+                known = [(a, b) for a, b in known if a is not None and b is not None]
+                result[f"{label}_pairs"] = len(known)
+                result[f"{label}_saved"] = sum(a - b for a, b in known) if known else None
+                result[f"{label}_reduction"] = reduction(sum(a for a, _ in known), sum(b for _, b in known))
+            comparison.append(result)
+    return comparison
