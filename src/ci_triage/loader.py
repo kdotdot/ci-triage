@@ -3,14 +3,14 @@
 import json
 from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath
-from typing import Any, TypeAlias
+from typing import Any
 
 from .contracts import AnnotationRecord, PreviousAttempt, TriageRequest
 from .models import Split
 from .paths import DATASETS_DIR
 
-LabeledSample: TypeAlias = tuple[TriageRequest, AnnotationRecord]
-HistoryProvider: TypeAlias = Callable[[str], list[PreviousAttempt]]
+type LabeledSample = tuple[TriageRequest, AnnotationRecord]
+type HistoryProvider = Callable[[str], list[PreviousAttempt]]
 
 
 class Dataloader:
@@ -113,9 +113,21 @@ class Dataloader:
         except (KeyError, ValueError, OSError) as exc:
             raise ValueError(f"Cannot load sample {sample_id}: {exc}") from exc
 
-    def iter_samples(self, split: Split) -> Iterator[LabeledSample]:
-        """Yield (inference input, annotation record) in manifest order."""
-        for row in self._manifest_rows(split):
+    def iter_samples(self, split: Split, sample_ids: list[str] | None = None) -> Iterator[LabeledSample]:
+        """Filter manifest IDs before opening logs, annotations or requesting history."""
+        split = Split(split)
+        if sample_ids is not None and (
+            not sample_ids
+            or any(not isinstance(s, str) or not s for s in sample_ids)
+            or len(sample_ids) != len(set(sample_ids))
+        ):
+            raise ValueError("sample_ids must be nonempty and unique strings")
+        wanted = set(sample_ids) if sample_ids is not None else None
+        # Validate the whole manifest and selection before yielding any samples.
+        rows = [row for row in self._manifest_rows(split) if wanted is None or row["id"] in wanted]
+        if wanted is not None and wanted != {row["id"] for row in rows}:
+            raise ValueError(f"Samples not present in {split.value}: {sorted(wanted - {row['id'] for row in rows})}")
+        for row in rows:
             yield self._load_row(row)
 
     def load_samples(self, split: Split) -> list[LabeledSample]:

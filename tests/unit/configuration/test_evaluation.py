@@ -26,7 +26,7 @@ def test_production_evaluation_provenance_and_sequential_release(backend, reques
         reviewStatus="verified",
         annotation={"cause": "type", "action": "escalate", "rootCause": "Type error", "evidenceLines": [2]},
     )
-    loader = SimpleNamespace(dataset_dir=root, iter_samples=lambda _: iter([(request, record)]))
+    loader = SimpleNamespace(dataset_dir=root, iter_samples=lambda _, **kwargs: iter([(request, record)]))
     experiment = tmp_path / "experiment.toml"
     experiment.write_text('pipelines=["qwen3-base", "qwen3-tuned"]\n')
     suite = Suite.read(experiment)
@@ -46,10 +46,9 @@ def test_production_evaluation_provenance_and_sequential_release(backend, reques
         split=Split.TRAIN,
         output=output,
         config_path=experiment,
-        stages=["end_to_end"],
     )
     assert built == ["qwen3-base", "qwen3-tuned"]
-    assert all(result["failed"] == 0 for result in results)
+    assert all(result["failed"] == 0 for result in results if result["group"] == "all")
     assert all(model.closed for model in backend.instances)
     metadata = json.loads((output / "run.json").read_text())
     provenance = metadata["reproducibility"]
@@ -70,31 +69,17 @@ def test_external_paths_relative_to_experiment(tmp_path, monkeypatch):
     suite_path.write_text('pipelines = ["./custom.toml"]\n')
     monkeypatch.chdir(tmp_path)
     suite = Suite.read(suite_path)
-    selected = suite.experiments(["end_to_end"])[0][2]["pipeline"]
+    selected = suite.experiments()[0]
     assert isinstance(selected, ConfiguredPipeline)
     assert selected.source == str(directory / "custom.toml")
     assert selected.config == load_pipeline_config("positive-rules")
 
 
-def test_isolated_stage_does_not_load_production_definitions(tmp_path):
-    smoke = files("ci_triage").joinpath("configs/pipelines/positive-rules.toml")
-    assert smoke.is_file()
-    suite = Suite.model_validate(
-        {
-            "tokenizer": {"name": "bytes", "factory": "evaluation.components:CharacterTokenizer"},
-            "compressors": [
-                {
-                    "name": "identity",
-                    "factory": "ci_triage.compression.compressors.identity_compressor:IdentityCompressor",
-                }
-            ],
-            "pipelines": [str(tmp_path / "unavailable.toml")],
-        }
-    )
-    specs = suite.experiments(["compression"])[0][2]
-    assert suite.build(specs)["tokenizer"].count_tokens("abc") == 3
-    with pytest.raises(FileNotFoundError):
-        suite.experiments(["end_to_end"])
+def test_legacy_factories_are_rejected():
+    with pytest.raises(ValueError):
+        Suite.model_validate({"pipelines": [{"name": "x", "factory": "evil:code"}]})
+    with pytest.raises(ValueError):
+        Suite.model_validate({"pipelines": ["positive-rules"], "compressors": []})
 
 
 def test_conflicting_output_names_are_rejected(tmp_path):
@@ -102,4 +87,4 @@ def test_conflicting_output_names_are_rejected(tmp_path):
     path.write_text(files("ci_triage").joinpath("configs/pipelines/positive-rules.toml").read_text())
     suite = Suite.model_validate({"pipelines": ["positive-rules", str(path)]})
     with pytest.raises(ValueError, match="Ambiguous experiment names"):
-        suite.experiments(["end_to_end"])
+        suite.experiments()

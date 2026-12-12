@@ -82,7 +82,7 @@ def test_http_initializes_once_and_reuses_pipeline(backend, request_payload, mon
             status, result = post(server, request_payload)
             assert status == 200 and result["model"]["name"] == "qwen3-1.7b-tuned"
             assert "latencyMs" in result
-        assert builds == ["qwen3-tuned"] and len(backend.instances) == 2
+        assert builds == ["qwen3-tuned"] and len(backend.instances) == 1
         assert post(server, {**request_payload, "pipeline": "qwen3-base"})[0] == 400
         assert post(server, request_payload, "/other")[0] == 404
     finally:

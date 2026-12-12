@@ -14,10 +14,9 @@ def test_assets_and_arguments_and_metadata(backend, request_payload):
     config = load_pipeline_config("qwen3-tuned")
     original = config.model_dump()
     pipeline = build_pipeline(config)
-    assert len(backend.instances) == 2
-    vocab, model = backend.instances
-    assert vocab.kwargs["vocab_only"] is True
-    assert vocab.kwargs["model_path"].endswith("models-v1.0.0/base-Q4_K_M.gguf")
+    assert len(backend.instances) == 1
+    model = backend.instances[0]
+    assert pipeline.tokenizer.backend is model
     assert model.kwargs["model_path"].endswith("models-v1.0.0/tuned-Q4_K_M.gguf")
     assert model.kwargs["n_ctx"] == 4096 and model.kwargs["n_threads"] == 8
     assert model.kwargs["n_gpu_layers"] == 0
@@ -141,4 +140,4 @@ def test_constructor_failure_releases_previously_loaded_backend(backend, monkeyp
     monkeypatch.setattr(LlamaCppDiagnoser, "__init__", fail)
     with pytest.raises(ValueError, match="qwen3-tuned, diagnoser: bad model"):
         load_pipeline("qwen3-tuned")
-    assert len(backend.instances) == 1 and backend.instances[0].closed
+    assert not backend.instances

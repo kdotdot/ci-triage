@@ -3,10 +3,9 @@
 CONFIG ?= positive-rules
 PYTHON := uv run --no-sync python
 PYTEST := $(PYTHON) -m pytest
-EVAL_CONFIG ?= evaluation/configs/rules.toml
+EVAL_CONFIG ?= evaluation/configs/production.toml
 EVAL_SPLIT ?= train
-EVAL_STAGE ?= all
-EVAL_OUTPUT ?= evaluation/results/$(EVAL_STAGE)_$(EVAL_SPLIT)
+EVAL_OUTPUT ?= evaluation/results/production_$(EVAL_SPLIT)
 EVAL_HISTORY ?= --assume-first-triage
 EVAL_ARGS ?=
 
@@ -21,7 +20,6 @@ help:
 	@echo "make serve    Start HTTP service"
 	@echo "make test     Run tests"
 	@echo "make eval     Run evaluation (TRAIN by default; EVAL_SPLIT=eval for final evaluation)"
-	@echo "             EVAL_STAGE=all|compression|diagnosis|decision|end_to_end"
 	@echo "             EVAL_CONFIG=path.toml EVAL_OUTPUT=new-directory EVAL_ARGS='...'"
 	@echo "make eval-dev Run evaluation on TRAIN"
 
@@ -31,7 +29,7 @@ setup: deps
 	$(MAKE) verify
 
 deps:
-	uv sync --locked
+	uv sync --locked --group eval
 	npm --prefix client ci
 
 data:
@@ -52,7 +50,7 @@ test:
 	$(MAKE) test-unit
 
 eval:
-	$(PYTHON) -m evaluation.runner --config "$(EVAL_CONFIG)" --stage "$(EVAL_STAGE)" \
+	$(PYTHON) -m evaluation.runner --config "$(EVAL_CONFIG)" \
 		--split "$(EVAL_SPLIT)" --output "$(EVAL_OUTPUT)" $(EVAL_HISTORY) $(EVAL_ARGS)
 
 eval-dev:

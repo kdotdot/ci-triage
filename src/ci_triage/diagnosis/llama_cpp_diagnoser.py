@@ -12,7 +12,7 @@ from ..contracts import Cause
 from ..models import CompressedLog, Diagnosis, LogLine
 from ..paths import MODELS_DIR
 from ..protocols import Classifier
-from .qwen_prompt import compression_settings, prompt_tokens, render_lines
+from .qwen_prompt import PromptTokenizer, prompt_parts, render_lines
 
 LOGGER = logging.getLogger(__name__)
 
@@ -51,10 +51,20 @@ class LlamaCppDiagnoser(Classifier):
         schema["properties"].pop("confidence")
         schema["required"] = list(schema["properties"])
         schema["additionalProperties"] = False
-        self.grammar = LlamaGrammar.from_json_schema(json.dumps(schema), verbose=False)
+        try:
+            self.grammar = LlamaGrammar.from_json_schema(json.dumps(schema), verbose=False)
+            self._prefix, self._suffix = prompt_parts(self.model)
+        except Exception:
+            self.model.close()
+            raise
 
     def compression_settings(self, tokenizer, max_tokens):
-        return compression_settings(self.model, self.n_ctx, self.max_tokens, max_tokens)
+        if max_tokens <= 0:
+            raise ValueError("Invalid compression budget")
+        available = self.n_ctx - self.max_tokens - len(self._prefix) - len(self._suffix)
+        if available <= 0:
+            raise ValueError("Context cannot hold the instructions and reserved response")
+        return PromptTokenizer(self.model), min(max_tokens, available)
 
     @override
     def classify(self, log: CompressedLog) -> Diagnosis:
@@ -104,7 +114,7 @@ class LlamaCppDiagnoser(Classifier):
         return diagnosis
 
     def _prompt_tokens(self, text: str) -> list[int]:
-        return prompt_tokens(self.model, text)
+        return self._prefix + self.model.tokenize(text.encode("utf-8"), add_bos=False, special=False) + self._suffix
 
     @staticmethod
     def _unknown() -> Diagnosis:

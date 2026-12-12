@@ -220,6 +220,8 @@ dev = [
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "pandas" },
+    { name = "psutil" },
+    { name = "tqdm" },
     { name = "pytest" },
     { name = "ruff" },
     { name = "scikit-learn" },
@@ -229,6 +231,7 @@ eval = [
     { name = "numpy" },
     { name = "pandas" },
     { name = "psutil" },
+    { name = "tqdm" },
     { name = "scikit-learn" },
 ]
 training = [
@@ -254,6 +257,8 @@ dev = [
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "pandas", specifier = ">=3.1.2" },
+    { name = "psutil", specifier = ">=7.2.2" },
+    { name = "tqdm", specifier = ">=4.70.1" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "ruff", specifier = ">=0.17.6" },
     { name = "scikit-learn", specifier = ">=1.10.0" },
@@ -263,6 +268,7 @@ eval = [
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "pandas", specifier = ">=3.1.2" },
     { name = "psutil", specifier = ">=7.2.2" },
+    { name = "tqdm", specifier = ">=4.70.1" },
     { name = "scikit-learn", specifier = ">=1.10.0" },
 ]
 training = [

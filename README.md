@@ -159,3 +159,12 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=OFF
 
 cmake --build build --target llama-quantize -j "$(nproc)"
 ```
+
+### Evaluación de producción
+
+`make eval EVAL_OUTPUT=evaluation/results/production_train_v1` compara reglas,
+Qwen base y Qwen ajustado con progreso, compresión, coste, p95 y memoria.
+Usa `EVAL_ARGS='--resume'` con el mismo directorio para continuar una ejecución.
+`uv run --no-sync python -m evaluation.report evaluation/results/production_train_v1`
+regenera los informes sin inferencia. Consulta [evaluación](evaluation/README.md)
+para seleccionar muestras, aportar una referencia frontera y entender las métricas.

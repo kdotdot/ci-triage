@@ -4,7 +4,7 @@ from ci_triage.compression.compressors.base_compressor import BaseCompressor
 from ci_triage.compression.compressors.positive_rule_compressor import PositiveRuleCompressor
 from ci_triage.diagnosis.rule_based_diagnoser import RuleBasedDiagnoser
 from ci_triage.normalization import normalize_line
-from evaluation.components import CharacterTokenizer
+from tests.helpers import CharacterTokenizer
 
 
 class CountingTokenizer(CharacterTokenizer):

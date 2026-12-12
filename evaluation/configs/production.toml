@@ -1,3 +1,8 @@
-# Production pipelines only: run with --stage end_to_end.
+# Complete production pipelines, evaluated sequentially.
 seed = 42
 pipelines = ["positive-rules", "qwen3-base", "qwen3-tuned"]
+
+# Optional hypothetical local-fix success rate, not an observed result:
+# local_fix_success_rate = 0.8
+# Optional saved frontier reference; no API calls during evaluation:
+# frontier_reference = "../references/frontier.json"

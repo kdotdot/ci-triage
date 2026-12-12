@@ -83,7 +83,14 @@ def build_pipeline(config: PipelineConfig) -> TriagePipeline:
     components = {}
     complete = False
     try:
-        for category in REGISTRIES:
+        # The llama-cpp diagnoser supplies its own vocabulary. Do not load a second GGUF.
+        categories = ["diagnoser", "tokenizer", "compressor", "policy"]
+        for category in categories:
+            if category == "tokenizer" and effective["diagnoser"]["type"] == "llama-cpp":
+                from ci_triage.diagnosis.qwen_prompt import PromptTokenizer
+
+                components[category] = PromptTokenizer(components["diagnoser"].model)
+                continue
             spec = effective[category]
             factory = resolve_component(category, spec["type"])
             try:

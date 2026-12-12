@@ -163,13 +163,13 @@ Un error de inicialización no se convierte en un resultado de diagnóstico.
 - `n_ctx`: capacidad total del contexto.
 - `diagnoser.kwargs.max_tokens`: reserva de generación.
 
-El helper existente de `qwen_prompt.py` descuenta instrucciones y plantilla y
-reserva la respuesta. `compression_settings()` se reutiliza sin copiar la fórmula
-ni cambiar el SFT. El presupuesto efectivo puede ser menor de 4096 aunque el TOML
+El prompt compartido de `qwen_prompt.py` descuenta instrucciones y plantilla y
+reserva la respuesta. El diagnosticador conserva los tokens fijos del prompt para
+no tokenizarlos de nuevo en cada petición; no cambia el formato usado en SFT. El presupuesto efectivo puede ser menor de 4096 aunque el TOML
 solicite 4096. `IdentityCompressor` sigue conservando todo el log: puede exceder el
 presupuesto; el diagnoser mantiene su comprobación final de contexto.
 
-Los pipelines Qwen comparten parámetros, tokenizador base, compresor y política;
+Los pipelines Qwen comparten parámetros, compresor y política;
 solo cambian nombre, identificación del modelo y pesos. Los tres pipelines de
 reglas solo cambian nombre y compresor. Los umbrales permanecen en 0.8/0.95.
 
@@ -181,15 +181,18 @@ pipelines = ["positive-rules", "qwen3-base", "qwen3-tuned"]
 ```
 
 ```bash
-make eval EVAL_CONFIG=evaluation/configs/production.toml EVAL_STAGE=end_to_end \
+make eval EVAL_CONFIG=evaluation/configs/production.toml \
   EVAL_OUTPUT=evaluation/results/production_train_v1
 ```
 
-El split sigue siendo un argumento del evaluador. Los catálogos experimentales
-anteriores se conservan para etapas aisladas y smoke tests, pero las definiciones
-de producción se cargan mediante la factoría común. `comparison.toml` exportado
+El split sigue siendo un argumento del evaluador. Solo se evalúan pipelines
+completos, construidos mediante la factoría común. `comparison.toml` exportado
 referencia `base-pipeline.toml` y `tuned-pipeline.toml`, que apuntan a los archivos
-de esa exportación y comparten el tokenizador base exportado.
+de esa exportación. Con diagnóstico llama-cpp, la compresión usa el vocabulario
+del propio diagnosticador y no se instancia un segundo GGUF para tokenizar.
+Los recursos declarados siguen validándose antes de construir el pipeline.
+La evaluación permite reanudar y regenerar informes sin inferencia; consulta
+[evaluación](../evaluation/README.md).
 
 ## Registrar un componente
 
@@ -202,6 +205,6 @@ de esa exportación y comparten el tokenizador base exportado.
 
 Los registros son mapas inmutables separados por categoría. No existe registro
 por efectos secundarios, descubrimiento de plugins ni imports arbitrarios desde
-los nuevos TOML. `CharacterTokenizer` y `EscalatePolicy` permanecen en evaluación.
-El formato experimental antiguo sí permite factorías Python y exige archivos de
-confianza; no se usa como entrada del servicio.
+los TOML. `CharacterTokenizer` vive únicamente en tests; la referencia de escalar
+siempre se calcula analíticamente. Se ha retirado el catálogo experimental de
+factorías Python arbitrarias.

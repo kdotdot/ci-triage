@@ -11,10 +11,3 @@ class Outcome:
     diagnosis: Diagnosis | None = None
     action: Action | None = None
     result: TriageResult | None = None
-
-
-def validate_diagnosis(diagnosis, compressed):
-    diagnosis = Diagnosis.model_validate(diagnosis)
-    if not set(diagnosis.evidence_lines) <= {line.line_number for line in compressed.text}:
-        raise ValueError("Diagnostic evidence references lines not supplied to the diagnoser")
-    return diagnosis

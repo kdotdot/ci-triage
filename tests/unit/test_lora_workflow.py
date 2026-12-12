@@ -14,8 +14,8 @@ from ci_triage.diagnosis.llama_cpp_diagnoser import LlamaCppDiagnoser
 from ci_triage.diagnosis.qwen_prompt import SYSTEM_PROMPT, compression_settings, prompt_tokens, render_lines
 from ci_triage.models import LogLine
 from ci_triage.pipeline import TriagePipeline
-from evaluation.config import STAGES, Suite
-from evaluation.diagnosis import evaluate
+from evaluation.config import Suite
+from evaluation.end_to_end import evaluate
 
 ROOT = Path(__file__).resolve().parents[2]
 TRAIN = runpy.run_path(str(ROOT / "training/train-lora.py"))
@@ -70,7 +70,7 @@ def request():
     )
 
 
-def test_shared_budget_in_pipeline_and_staged_evaluation(diagnoser):
+def test_shared_budget_in_pipeline_and_evaluation(diagnoser):
     # Deliberately incompatible caller tokenizer: the diagnoser must supply its vocabulary.
     wrong_tokenizer = object()
     compressor = PositiveRuleCompressor()
@@ -83,9 +83,7 @@ def test_shared_budget_in_pipeline_and_staged_evaluation(diagnoser):
         max_tokens=4096,
     )
     result = pipeline.run(request())
-    outcome = evaluate(
-        request(), diagnoser=diagnoser, compressor=compressor, tokenizer=wrong_tokenizer, max_tokens=4096
-    )
+    outcome = evaluate(request(), pipeline=pipeline)
     assert result.cause == outcome.diagnosis.cause == "type"
     assert result.confidence == outcome.diagnosis.confidence == 1.0
     assert diagnoser.model.calls == 2
@@ -205,8 +203,8 @@ def test_export_produces_symmetric_comparison(tmp_path, monkeypatch, keep_interm
     assert (args.output_dir / "base-F16.gguf").exists() == keep_intermediates
     assert (args.output_dir / "merged-hf").exists() == keep_intermediates
     suite = Suite.read(args.output_dir / "comparison.toml")
-    assert len(suite.experiments(STAGES)) == 7
-    a, b = [dict(s.kwargs) for s in suite.diagnosers]
+    assert len(suite.experiments()) == 2
+    a, b = [dict(s.config.diagnoser.kwargs) for s in suite.experiments()]
     assert Path(a.pop("model_name")) == models["base"]
     assert Path(b.pop("model_name")) == models["tuned"]
     assert a == b
@@ -254,3 +252,19 @@ def test_failed_conversion_stops_export(tmp_path, monkeypatch):
     with pytest.raises(subprocess.CalledProcessError):
         export(args)
     assert not (args.output_dir / "comparison.toml").exists()
+
+
+def test_fixed_prompt_tokens_and_budget_are_reused(diagnoser, monkeypatch):
+    seen = []
+    original = diagnoser.model.tokenize
+
+    def tokenize(text, **kwargs):
+        seen.append(text)
+        return original(text, **kwargs)
+
+    monkeypatch.setattr(diagnoser.model, "tokenize", tokenize)
+    diagnoser.compression_settings(object(), 4096)
+    diagnoser._prompt_tokens("first")
+    diagnoser.compression_settings(object(), 4096)
+    diagnoser._prompt_tokens("second")
+    assert seen == [b"first", b"second"]

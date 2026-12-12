@@ -6,9 +6,9 @@ from ci_triage.compression.compressors.positive_rule_compressor import PositiveR
 from ci_triage.contracts import AnnotationRecord, TriageRequest
 from ci_triage.models import CompressedLog, CompressionBlock, Diagnosis, LogLine, ProcessedLog
 from evaluation.common import Outcome
-from evaluation.components import CharacterTokenizer
 from evaluation.end_to_end import evaluate
 from evaluation.metrics import report_groups, score
+from tests.helpers import CharacterTokenizer
 
 
 @pytest.mark.parametrize("compressor", [BaseCompressor(), PositiveRuleCompressor()])
@@ -109,20 +109,39 @@ def test_end_to_end_invokes_pipeline_and_validates_evidence():
 
 
 def test_diagnoser_cannot_reference_discarded_lines():
-    from evaluation.common import validate_diagnosis
+    from types import SimpleNamespace
+
+    from ci_triage.contracts import ModelInfo
+    from ci_triage.pipeline import TriagePipeline
 
     compressed = IdentityCompressor().compress_log("first\nsecond", CharacterTokenizer(), 100)
     compressed.selected_blocks = [CompressionBlock(start=0, end=0, matched_rules=[])]
+    pipeline = TriagePipeline(
+        SimpleNamespace(compress_log=lambda *a: compressed),
+        SimpleNamespace(classify=lambda _: Diagnosis(cause="test", confidence=0.9, evidence_lines=[2])),
+        object(),
+        ModelInfo(name="test", version="1"),
+        tokenizer=CharacterTokenizer(),
+    )
     with pytest.raises(ValueError, match="not supplied"):
-        validate_diagnosis(Diagnosis(cause="test", confidence=0.9, evidence_lines=[2]), compressed)
+        evaluate(request(), pipeline=pipeline)
 
 
 @pytest.mark.parametrize("log", ["a\rb\r", "a\r\nb\r\n", "a\u2028b"])
 def test_compression_line_counts_match_original_coordinates(log):
-    from evaluation.compression import evaluate as compress
+    from ci_triage.contracts import ModelInfo
+    from ci_triage.decision.rule_based_policy import RuleBasedDecisionPolicy
+    from ci_triage.diagnosis.rule_based_diagnoser import RuleBasedDiagnoser
+    from ci_triage.pipeline import TriagePipeline
 
-    req = request().model_copy(update={"log": log})
-    outcome = compress(req, compressor=IdentityCompressor(), tokenizer=CharacterTokenizer(), max_tokens=100)
+    pipeline = TriagePipeline(
+        IdentityCompressor(),
+        RuleBasedDiagnoser(),
+        RuleBasedDecisionPolicy(),
+        ModelInfo(name="rules", version="1"),
+        tokenizer=CharacterTokenizer(),
+    )
+    outcome = evaluate(request().model_copy(update={"log": log}), pipeline=pipeline)
     assert outcome.details["compression"]["raw_lines"] == 2
     assert outcome.details["compression"]["line_retention_rate"] == 1
 

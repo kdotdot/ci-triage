@@ -6,8 +6,10 @@ import pytest
 
 from ci_triage.loader import Dataloader
 from ci_triage.models import Split
-from evaluation.config import STAGES, Suite
+from evaluation.config import ConfiguredPipeline, Suite
+from evaluation.report import regenerate
 from evaluation.runner import evaluate_suite, main
+from evaluation.storage import canonical, digest, read_predictions
 
 
 @pytest.fixture
@@ -53,17 +55,7 @@ def dataset(tmp_path: Path) -> Path:
     return root
 
 
-CONFIG = Path(__file__).resolve().parents[2] / "evaluation/configs/smoke.toml"
-
-
-@pytest.mark.parametrize("config_path", sorted(CONFIG.parent.glob("*.toml")), ids=lambda path: path.name)
-def test_example_configurations_define_valid_experiments(config_path):
-    suite = Suite.read(config_path)
-    stages = STAGES if suite.compressors else ["end_to_end"]
-    experiments = suite.experiments(stages)
-    assert {stage for stage, _, _ in experiments} == set(stages)
-    for _, _, components in experiments:
-        assert suite.dependencies(components)
+CONFIG = Path(__file__).resolve().parents[2] / "evaluation/configs/production.toml"
 
 
 def run_suite(dataset, output, **kwargs):
@@ -73,83 +65,180 @@ def run_suite(dataset, output, **kwargs):
         split=Split.TRAIN,
         output=output,
         config_path=CONFIG,
+        progress=False,
         **kwargs,
     )
 
 
-def test_all_stages_and_reproducibility(dataset, tmp_path):
+def headline(rows):
+    return [r for r in rows if r["group"] == "all"]
+
+
+def test_production_and_reproducibility(backend, dataset, tmp_path):
     first, second = tmp_path / "first", tmp_path / "second"
-    results = run_suite(dataset, first)
-    assert len(results) == 14  # 3 compressors + 3 diagnoses + 6 decisions + 2 complete pipelines.
+    results = headline(run_suite(dataset, first))
+    assert len(results) == 3
     assert all(r["samples"] == 8 and r["failed"] == 0 for r in results)
+    assert all(r["token_reduction"] is not None and r["peak_rss_bytes"] > 0 for r in results)
     run_suite(dataset, second)
     a, b = [json.loads((p / "run.json").read_text()) for p in (first, second)]
     assert a["status"] == "completed"
     assert a["dataset_fingerprint"] == b["dataset_fingerprint"]
-    assert a["reproducibility"]["source_hashes"] == b["reproducibility"]["source_hashes"]
+    assert a["resume_signature"] == b["resume_signature"]
     for path in first.glob("*/*/predictions.jsonl"):
-        left = [json.loads(line) for line in path.read_text().splitlines()]
-        right = [json.loads(line) for line in (second / path.relative_to(first)).read_text().splitlines()]
+        left, right = read_predictions(path), read_predictions(second / path.relative_to(first))
 
         def stable(rows):
-            return [{k: v for k, v in row.items() if not k.endswith("_ms")} for row in rows]
+            return [{k: v for k, v in r.items() if not k.endswith("_ms") and k != "session_id"} for r in rows]
 
         assert stable(left) == stable(right)
-    metrics = json.loads((first / "diagnosis/identity--rules/metrics.json").read_text())
+    metrics = json.loads((first / "end_to_end/positive-rules/metrics.json").read_text())
     assert metrics["all"]["diagnosis"]["accuracy"] == 1
     assert metrics["all"]["compression"]["evidence_recall"] == 1
     assert metrics["human_reviewed"]["samples"] == 8
-    decisions = json.loads((first / "decision/identity--rules--always-escalate/metrics.json").read_text())
-    assert decisions["all"]["decision"]["cost_min_per_100_eur"] == 120
-    for pipeline, compressor in (("identity-rules", "identity"), ("positive-rules", "positive-rules")):
-        outputs = []
-        for directory in (f"end_to_end/{pipeline}", f"decision/{compressor}--rules--rules"):
-            outputs.append(
-                [json.loads(line) for line in (first / directory / "predictions.jsonl").read_text().splitlines()]
-            )
-        for complete, staged in zip(*outputs, strict=True):
-            for key in ("predicted_cause", "predicted_action", "predicted_evidence"):
-                assert complete[key] == staged[key]
-            assert complete["evidence"][0]["line"] == 2
+    assert {"compression_ms", "diagnosis_ms", "decision_ms"} <= metrics["all"]["phase_ms"].keys()
+    assert all(model.closed for model in backend.instances)
     with pytest.raises(FileExistsError):
         run_suite(dataset, first)
 
 
-def test_selection_and_split_isolation(dataset, tmp_path):
-    results = run_suite(dataset, tmp_path / "subset", stages=["diagnosis"], sample_ids=["train-0"])
-    assert all(row["samples"] == 1 for row in results)
+def test_selection_filters_before_loading(dataset, backend, tmp_path):
+    (dataset / "logs/train-1.txt").unlink()
+    results = headline(run_suite(dataset, tmp_path / "subset", sample_ids=["train-0"], experiments=["positive-rules"]))
+    assert len(results) == 1 and results[0]["samples"] == 1
     with pytest.raises(ValueError, match="not present"):
-        run_suite(dataset, tmp_path / "wrong", stages=["diagnosis"], sample_ids=["eval-0"])
-    assert json.loads((tmp_path / "wrong/run.json").read_text())["status"] == "failed"
+        run_suite(dataset, tmp_path / "wrong", sample_ids=["eval-0"])
     with pytest.raises(ValueError, match="unique"):
         run_suite(dataset, tmp_path / "duplicate", sample_ids=["train-0", "train-0"])
+    with pytest.raises(ValueError, match="Unknown experiments"):
+        run_suite(dataset, tmp_path / "unknown", experiments=["missing"])
+    with pytest.raises(ValueError, match="Empty experiment"):
+        run_suite(dataset, tmp_path / "empty", experiments=[])
 
 
-class BrokenCompressor:
-    def compress_log(self, *args):
-        raise RuntimeError("Intentional failure")
+def test_history_is_snapshotted_once(backend, dataset, tmp_path):
+    visits = {}
 
+    def history(sid):
+        visits[sid] = visits.get(sid, 0) + 1
+        assert visits[sid] == 1
+        return []
 
-def test_errors_are_preserved_and_cli_is_nonzero(dataset, tmp_path, monkeypatch):
-    suite = Suite.read(CONFIG)
-    suite.compressors[0].factory = f"{__name__}:BrokenCompressor"
-    output = tmp_path / "errors"
-    rows = evaluate_suite(
-        suite,
-        loader=Dataloader(dataset, assume_first_triage=True),
+    evaluate_suite(
+        Suite.read(CONFIG),
+        loader=Dataloader(dataset, history_provider=history),
         split=Split.TRAIN,
-        output=output,
+        output=tmp_path / "snapshot",
         config_path=CONFIG,
-        stages=["compression"],
+        sample_ids=["train-0"],
+        progress=False,
     )
-    assert rows[0]["failed"] == 8
-    assert rows[1]["failed"] == 0
-    report = json.loads((output / "compression/identity/metrics.json").read_text())
-    assert report["all"]["successful"] == 0
-    assert report["all"]["error_rate"] == 1
-    assert report["all"]["diagnosis"] == {"samples": 0}
-    assert json.loads((output / "run.json").read_text())["status"] == "completed_with_errors"
-    monkeypatch.setattr(Suite, "read", lambda _: suite)
+    assert visits == {"train-0": 1}
+
+
+def test_interruption_resume_and_completed_run_needs_no_models(backend, dataset, tmp_path, monkeypatch):
+    output = tmp_path / "resume"
+    original_build = ConfiguredPipeline.build
+    calls = []
+
+    def build(spec):
+        pipeline = original_build(spec)
+        original_run = pipeline.run
+
+        def run(request, **kwargs):
+            if len(calls) == 3:
+                raise KeyboardInterrupt()
+            calls.append(request.head_sha)
+            return original_run(request, **kwargs)
+
+        pipeline.run = run
+        return pipeline
+
+    monkeypatch.setattr(ConfiguredPipeline, "build", build)
+    with pytest.raises(KeyboardInterrupt):
+        run_suite(dataset, output, experiments=["positive-rules"])
+    predictions = output / "end_to_end/positive-rules/predictions.jsonl"
+    original_rows = read_predictions(predictions)
+    assert len(original_rows) == 3
+    assert all(model.closed for model in backend.instances)
+    assert json.loads((output / "run.json").read_text())["status"] == "interrupted"
+    partial = headline(regenerate(output))[0]
+    assert partial["complete"] is False and partial["empirical_retry_constraint_met"] is None
+    # Simulate a process killed halfway through a final JSONL write.
+    with predictions.open("ab") as file:
+        file.write(b'{"incomplete":')
+    resumed_calls = []
+
+    def resumed_build(spec):
+        pipeline = original_build(spec)
+        original_run = pipeline.run
+
+        def run(request, **kwargs):
+            resumed_calls.append(request.head_sha)
+            return original_run(request, **kwargs)
+
+        pipeline.run = run
+        return pipeline
+
+    monkeypatch.setattr(ConfiguredPipeline, "build", resumed_build)
+    result = headline(run_suite(dataset, output, experiments=["positive-rules"], resume=True))[0]
+    assert resumed_calls == [f"train-{i}" for i in range(3, 8)]
+    assert read_predictions(predictions)[:3] == original_rows
+    assert result["samples"] == 8 and result["timing_sessions"] == 2
+    monkeypatch.setattr(ConfiguredPipeline, "build", lambda _: pytest.fail("Must not build completed pipelines"))
+    run_suite(dataset, output, experiments=["positive-rules"], resume=True)
+    assert len(read_predictions(predictions)) == 8
+
+
+@pytest.mark.parametrize("change", ["log", "annotation", "model", "history", "config"])
+def test_resume_rejects_changed_inputs(backend, dataset, tmp_path, change):
+    output = tmp_path / "resume"
+    run_suite(dataset, output, experiments=["positive-rules"])
+    kwargs = {}
+    if change == "log":
+        (dataset / "logs/train-0.txt").write_text("changed\nlog")
+    elif change == "annotation":
+        path = dataset / "annotations/train-0.json"
+        data = json.loads(path.read_text())
+        data["annotation"]["cause"] = "test"
+        path.write_text(json.dumps(data))
+    elif change == "model":
+        (backend.model_dir / "models-v1.0.0/base-Q4_K_M.gguf").write_bytes(b"changed model")
+    elif change == "history":
+        kwargs["loader"] = Dataloader(
+            dataset, history_provider=lambda sid: [{"headSha": sid, "cause": "flaky", "action": "retry"}]
+        )
+    suite = Suite.read(CONFIG)
+    if change == "config":
+        suite.seed += 1
+    with pytest.raises(ValueError, match="Cannot resume"):
+        evaluate_suite(
+            suite,
+            loader=kwargs.get("loader", Dataloader(dataset, assume_first_triage=True)),
+            split=Split.TRAIN,
+            output=output,
+            config_path=CONFIG,
+            experiments=["positive-rules"],
+            resume=True,
+            progress=False,
+        )
+
+
+def test_errors_preserved_and_cli_nonzero(backend, dataset, tmp_path, monkeypatch):
+    original = ConfiguredPipeline.build
+
+    def build(spec):
+        pipeline = original(spec)
+
+        def fail(*args, **kwargs):
+            raise RuntimeError("Intentional failure")
+
+        pipeline.run = fail
+        return pipeline
+
+    monkeypatch.setattr(ConfiguredPipeline, "build", build)
+    rows = headline(run_suite(dataset, tmp_path / "errors", experiments=["positive-rules"]))
+    assert rows[0]["failed"] == 8 and rows[0]["cost_min_per_100_eur"] is None
     monkeypatch.setattr(
         sys,
         "argv",
@@ -163,9 +252,10 @@ def test_errors_are_preserved_and_cli_is_nonzero(dataset, tmp_path, monkeypatch)
             str(tmp_path / "cli"),
             "--split",
             "train",
-            "--stage",
-            "compression",
+            "--experiment",
+            "positive-rules",
             "--assume-first-triage",
+            "--no-progress",
         ],
     )
     with pytest.raises(SystemExit) as exc:
@@ -173,124 +263,108 @@ def test_errors_are_preserved_and_cli_is_nonzero(dataset, tmp_path, monkeypatch)
     assert exc.value.code == 2
 
 
-def test_configuration_checks_references():
-    from pydantic import ValidationError
+def test_report_recomputes_cost_without_models_or_dataset(backend, dataset, tmp_path, monkeypatch):
+    from ci_triage.diagnosis.rule_based_diagnoser import RuleBasedDiagnoser
+    from ci_triage.models import Diagnosis
 
-    data = Suite.read(CONFIG).model_dump()
-    data["pipelines"][0]["compressor"] = "missing"
-    with pytest.raises(ValidationError, match="Unknown compressor"):
-        Suite.model_validate(data)
-
-
-def test_isolated_stage_does_not_import_unused_components(dataset, tmp_path):
-    suite = Suite.read(CONFIG)
-    suite.diagnosers[0].factory = "not_installed:Diagnoser"
-    suite.diagnosers[0].artifacts = ["not-downloaded-weights"]
-    results = evaluate_suite(
-        suite,
-        loader=Dataloader(dataset, assume_first_triage=True),
-        split=Split.TRAIN,
-        output=tmp_path / "isolated",
-        config_path=CONFIG,
-        stages=["compression"],
-        experiments=["compression/identity"],
+    monkeypatch.setattr(
+        RuleBasedDiagnoser,
+        "classify",
+        lambda *_: Diagnosis(
+            cause="lint",
+            confidence=1.0,
+            evidence_lines=[2],
+            root_cause="Formatting",
+        ),
     )
-    assert len(results) == 1 and results[0]["failed"] == 0
-    with pytest.raises(ValueError, match="Empty experiment"):
-        run_suite(dataset, tmp_path / "empty", experiments=[])
+    path = dataset / "logs/train-0.txt"
+    path.write_text("setup\nsrc/file.ts:1:1: error: Replace `x` with `y` prettier/prettier\n")
+    output = tmp_path / "report"
+    run_suite(dataset, output, experiments=["positive-rules"], sample_ids=["train-0"])
+    prediction_path = output / "end_to_end/positive-rules/predictions.jsonl"
+    rows = read_predictions(prediction_path)
+    assert rows[0]["predicted_action"] == "local-fix"
+    saved = prediction_path.read_bytes()
+    path.unlink()
+    monkeypatch.setattr(ConfiguredPipeline, "build", lambda _: pytest.fail("Report must not load models"))
+    report = headline(regenerate(output, local_fix_success_rate=0.8))[0]
+    assert report["cost_min_per_100_eur"] == 15
+    assert report["cost_max_per_100_eur"] == pytest.approx(115)
+    assert report["cost_scenario_per_100_eur"] == pytest.approx(35)
+    assert prediction_path.read_bytes() == saved
 
 
-def test_changed_history_is_not_silently_compared(dataset, tmp_path):
-    visits = {}
+def test_frontier_reference_paired_subset_and_request_hash(backend, dataset, tmp_path):
+    request, _ = Dataloader(dataset, assume_first_triage=True).load_sample("train-0", Split.TRAIN)
+    reference = tmp_path / "frontier.json"
+    payload = {
+        "model": {"name": "teacher", "version": "1"},
+        "prompt_version": "v1",
+        "samples": [
+            {
+                "sampleId": "train-0",
+                "request_sha256": digest(canonical(request.model_dump(mode="json", by_alias=True)).encode()),
+                "result": {
+                    "cause": "type",
+                    "action": "escalate",
+                    "confidence": 1,
+                    "evidence": [{"line": 2, "text": "error TS2322: incompatible types"}],
+                    "summary": "type error",
+                    "latencyMs": 123,
+                    "model": {"name": "teacher", "version": "1"},
+                },
+            }
+        ],
+    }
+    reference.write_text(json.dumps(payload))
+    suite = Suite(pipelines=["positive-rules"], frontier_reference=reference)
 
-    def history(sid):
-        visits[sid] = visits.get(sid, 0) + 1
-        return [] if visits[sid] == 1 else [{"headSha": sid, "cause": "infra", "action": "retry"}]
-
-    with pytest.raises(ValueError, match="Dataset/history changed"):
-        evaluate_suite(
-            Suite.read(CONFIG),
-            loader=Dataloader(dataset, history_provider=history),
-            split=Split.TRAIN,
-            output=tmp_path / "changed",
-            config_path=CONFIG,
-            stages=["compression"],
-        )
-    assert json.loads((tmp_path / "changed/run.json").read_text())["status"] == "failed"
-
-
-class RandomDiagnoser:
-    def classify(self, compressed):
-        import random
-
-        import numpy as np
-
-        from ci_triage.models import Diagnosis
-
-        return Diagnosis(cause=random.choice(["type", "build", "unknown"]), confidence=float(np.random.random()))
-
-
-def test_stochastic_plugins_share_stable_sample_seeds(dataset, tmp_path):
-    suite = Suite.read(CONFIG)
-    suite.diagnosers[0].factory = f"{__name__}:RandomDiagnoser"
-    suite.diagnosers[0].kwargs = {}
-    predictions = []
-    for i in range(2):
-        suite.compressors.reverse()
-        output = tmp_path / f"seeded-{i}"
-        evaluate_suite(
+    def run(output):
+        return evaluate_suite(
             suite,
             loader=Dataloader(dataset, assume_first_triage=True),
             split=Split.TRAIN,
             output=output,
             config_path=CONFIG,
-            stages=["diagnosis"],
+            progress=False,
         )
-        rows = [
-            json.loads(line)
-            for line in (output / "diagnosis/identity--rules/predictions.jsonl").read_text().splitlines()
-        ]
-        predictions.append([(r["sampleId"], r["seed"], r["predicted_cause"], r["confidence"]) for r in rows])
-    assert predictions[0] == predictions[1]
-    assert len({r[1] for r in predictions[0]}) == 8
+
+    rows = run(tmp_path / "reference")
+    frontier = next(r for r in rows if r["experiment"] == "frontier" and r["group"] == "all")
+    local = next(r for r in rows if r["group"] == "frontier_subset")
+    assert frontier["samples"] == local["samples"] == 1
+    assert frontier["accuracy"] == local["accuracy"] == 1
+    assert frontier["p95_ms"] is None and frontier["peak_rss_bytes"] is None
+    payload["samples"][0]["request_sha256"] = "0" * 64
+    reference.write_text(json.dumps(payload))
+    with pytest.raises(ValueError, match="hash mismatch"):
+        run(tmp_path / "bad-reference")
 
 
-class StandalonePipeline:
-    def __init__(self, confidence):
-        self.confidence = confidence
+def test_corrupt_prediction_rejected_without_rerunning(backend, dataset, tmp_path, monkeypatch):
+    output = tmp_path / "corrupt"
+    run_suite(dataset, output, experiments=["positive-rules"])
+    path = output / "end_to_end/positive-rules/predictions.jsonl"
+    lines = path.read_text().splitlines()
+    row = json.loads(lines[0])
+    row["predicted_cause"] = "flaky"
+    lines[0] = json.dumps(row)
+    path.write_text("\n".join(lines) + "\n")
+    monkeypatch.setattr(ConfiguredPipeline, "build", lambda _: pytest.fail("Corrupt data must fail before inference"))
+    with pytest.raises(ValueError, match="checksum"):
+        run_suite(dataset, output, experiments=["positive-rules"], resume=True)
+    with pytest.raises(ValueError, match="checksum"):
+        regenerate(output)
 
-    def run(self, request):
-        return {
-            "cause": "unknown",
-            "action": "escalate",
-            "confidence": self.confidence,
-            "evidence": [],
-            "summary": "Independent pipeline",
-            "model": {"name": "independent", "version": "1"},
-            "latencyMs": 0,
-        }
 
+def test_report_and_resume_reject_concurrent_writer(backend, dataset, tmp_path):
+    import fcntl
 
-def test_standalone_pipeline_needs_no_external_components(dataset, tmp_path):
-    suite = Suite.model_validate(
-        {
-            "pipelines": [
-                {
-                    "name": "standalone",
-                    "factory": f"{__name__}:StandalonePipeline",
-                    "kwargs": {"confidence": 0.25},
-                }
-            ]
-        }
-    )
-    result = evaluate_suite(
-        suite,
-        loader=Dataloader(dataset, assume_first_triage=True),
-        split=Split.TRAIN,
-        output=tmp_path / "standalone",
-        config_path=CONFIG,
-        stages=["end_to_end"],
-    )
-    assert len(result) == 1 and result[0]["failed"] == 0
-    rows = (tmp_path / "standalone/end_to_end/standalone/predictions.jsonl").read_text().splitlines()
-    assert all(json.loads(row)["confidence"] == 0.25 for row in rows)
+    output = tmp_path / "locked"
+    run_suite(dataset, output, experiments=["positive-rules"])
+    with (output / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(ValueError, match="Another evaluation"):
+            regenerate(output)
+        with pytest.raises(ValueError, match="Another evaluation"):
+            run_suite(dataset, output, experiments=["positive-rules"], resume=True)

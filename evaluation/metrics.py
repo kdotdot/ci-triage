@@ -129,48 +129,59 @@ def diagnosis_summary(rows):
     }
 
 
-def score(outcome, request, record, local_fix_success_rate=None):
-    annotation = record.annotation
-    row = dict(outcome.details)
-    if outcome.compressed is not None:
+def rescore(row, local_fix_success_rate=None):
+    """Recompute derived metrics from saved predictions, without inference or source logs."""
+    row = dict(row)
+    if row["status"] != "ok":
+        return row
+    if "selected_lines" in row:
         row["compression_evidence_recall"] = ratio(
-            len(set(annotation.evidenceLines) & set(row["selected_lines"])), len(annotation.evidenceLines)
+            len(set(row["expected_evidence"]) & set(row["selected_lines"])), len(row["expected_evidence"])
         )
-    if outcome.diagnosis is not None:
-        diagnosis = outcome.diagnosis
-        row.update(
-            predicted_cause=diagnosis.cause.value,
-            confidence=diagnosis.confidence,
-            predicted_evidence=diagnosis.evidence_lines,
-            predicted_root_cause=diagnosis.root_cause,
-        )
-        row.update(evidence_scores(annotation.evidenceLines, diagnosis.evidence_lines))
-    if outcome.action is not None:
-        action = outcome.action.value
-        row["predicted_action"] = action
-        # Reference action agreement is not a measured resolution/success rate.
-        row["action_matches_reference"] = action == annotation.action.value
-        base = {"retry": 0.15, "local-fix": 0.15, "escalate": 1.20, "needs-human": 4.0}[action]
-        if action == "retry" and annotation.cause.value in REAL:
-            base += 3.0
-        row["cost_min_eur"] = base
-        row["cost_max_eur"] = base + (1.0 if action == "local-fix" else 0.0)
-        row["cost_scenario_eur"] = (
-            base
-            if action != "local-fix"
-            else base + 1 - local_fix_success_rate
-            if local_fix_success_rate is not None
-            else None
-        )
-        history = [a for a in request.previous_attempts if a.head_sha == request.head_sha]
-        row["retry_guard_violation"] = bool(action == "retry" and history and history[-1].action == "retry")
-        row["eligibility_violation"] = (
-            action == "retry"
-            and row["predicted_cause"] not in {"infra", "flaky"}
-            or action == "local-fix"
-            and row["predicted_cause"] != "lint"
-        )
+    row.update(evidence_scores(row["expected_evidence"], row["predicted_evidence"]))
+    action = row["predicted_action"]
+    row["action_matches_reference"] = action == row["expected_action"]
+    base = {"retry": 0.15, "local-fix": 0.15, "escalate": 1.20, "needs-human": 4.0}[action]
+    if action == "retry" and row["expected_cause"] in REAL:
+        base += 3.0
+    row["cost_min_eur"] = base
+    row["cost_max_eur"] = base + (1.0 if action == "local-fix" else 0.0)
+    row["cost_scenario_eur"] = (
+        base
+        if action != "local-fix"
+        else base + 1 - local_fix_success_rate
+        if local_fix_success_rate is not None
+        else None
+    )
+    row["retry_guard_violation"] = action == "retry" and row.get("previous_same_sha_action") == "retry"
+    row["eligibility_violation"] = (
+        action == "retry"
+        and row["predicted_cause"] not in {"infra", "flaky"}
+        or action == "local-fix"
+        and row["predicted_cause"] != "lint"
+    )
     return row
+
+
+def score(outcome, request, record, local_fix_success_rate=None):
+    diagnosis = outcome.diagnosis
+    history = [a for a in request.previous_attempts if a.head_sha == request.head_sha]
+    return rescore(
+        {
+            **outcome.details,
+            "status": "ok",
+            "expected_cause": record.annotation.cause.value,
+            "expected_action": record.annotation.action.value,
+            "expected_evidence": record.annotation.evidenceLines,
+            "predicted_cause": diagnosis.cause.value,
+            "confidence": diagnosis.confidence,
+            "predicted_evidence": diagnosis.evidence_lines,
+            "predicted_root_cause": diagnosis.root_cause,
+            "predicted_action": outcome.action.value,
+            "previous_same_sha_action": history[-1].action.value if history else None,
+        },
+        local_fix_success_rate,
+    )
 
 
 def summarize(rows):
@@ -182,14 +193,19 @@ def summarize(rows):
         "error_rate": ratio(len(rows) - len(successful), len(rows)),
         "errors": dict(Counter(r["error_type"] for r in rows if r["status"] == "error")),
     }
-    times = [r["latency_ms"] for r in successful]
+    times = [r["latency_ms"] for r in successful if r.get("latency_ms") is not None]
     report["latency_ms"] = {
-        "scope": "successful stage calls; excludes loading, initialization and scoring",
+        "scope": "successful pipeline calls; excludes loading, initialization and scoring",
         "mean": average(times),
         "p50": float(np.percentile(times, 50)) if times else None,
         "p95": float(np.percentile(times, 95)) if times else None,
         "max": max(times) if times else None,
     }
+    report["phase_ms"] = {}
+    for key in ("compression_ms", "diagnosis_ms", "decision_ms", "evaluation_overhead_ms", "scoring_ms"):
+        values = [r[key] for r in successful if key in r]
+        if values:
+            report["phase_ms"][key] = {"mean": average(values), "p95": float(np.percentile(values, 95))}
     compressed = [r for r in successful if "compression" in r]
     if compressed:
         raw = sum(r["compression"]["raw_tokens"] for r in compressed)

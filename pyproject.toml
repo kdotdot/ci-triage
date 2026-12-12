@@ -29,6 +29,8 @@ dev = [
     "matplotlib>=3.11.2",
     "numpy>=2.5.5",
     "pandas>=3.1.2",
+    "psutil>=7.2.2",
+    "tqdm>=4.70.1",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
     "scikit-learn>=1.10.0",
@@ -38,6 +40,7 @@ eval = [
     "numpy>=2.5.5",
     "pandas>=3.1.2",
     "psutil>=7.2.2",
+    "tqdm>=4.70.1",
     "scikit-learn>=1.10.0",
 ]
 training = [

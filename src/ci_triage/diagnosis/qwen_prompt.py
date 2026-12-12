@@ -30,15 +30,19 @@ def render_lines(lines: Sequence[LogLine]) -> str:
     return "\n".join(f"{line.line_number} {line.content}" for line in lines)
 
 
-def prompt_tokens(tokenizer, text: str) -> list[int]:
+def prompt_parts(tokenizer) -> tuple[list[int], list[int]]:
     system = SYSTEM_PROMPT
     prefix = f"<|im_start|>system\n{system}<|im_end|>\n<|im_start|>user\n"
     suffix = "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
     return (
-        tokenizer.tokenize(prefix.encode("utf-8"), add_bos=False, special=True)
-        + tokenizer.tokenize(text.encode("utf-8"), add_bos=False, special=False)
-        + tokenizer.tokenize(suffix.encode("utf-8"), add_bos=False, special=True)
+        tokenizer.tokenize(prefix.encode("utf-8"), add_bos=False, special=True),
+        tokenizer.tokenize(suffix.encode("utf-8"), add_bos=False, special=True),
     )
+
+
+def prompt_tokens(tokenizer, text: str) -> list[int]:
+    prefix, suffix = prompt_parts(tokenizer)
+    return prefix + tokenizer.tokenize(text.encode("utf-8"), add_bos=False, special=False) + suffix
 
 
 def completion_tokens(tokenizer, completion: str) -> list[int]:

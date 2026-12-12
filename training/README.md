@@ -74,7 +74,7 @@ uv run --group training --extra inference python training/train-lora.py \
 La compresión recibe como presupuesto el mínimo entre `--compression-tokens` y
 `n_ctx - tokens_del_prompt_vacío - max_tokens`. Se cuentan las líneas en el mismo
 formato `n contenido` y con el vocabulario utilizado en inferencia. El pipeline y
-la evaluación por etapas aplican esta misma reserva automáticamente. El diagnosticador
+la evaluación de pipelines aplican esta misma reserva automáticamente. El diagnosticador
 conserva su comprobación final del tamaño del prompt, por si un compresor ignora el límite.
 
 Después del entrenamiento se lanza `export_gguf.py`. Se fusiona el adaptador mediante
@@ -105,8 +105,8 @@ reserva de salida, hilos y `n_gpu_layers=0`. Ambos usan el mismo prompt sin conf
 gramática y temperatura cero. Las rutas generadas son absolutas; actualízalas si
 trasladas los archivos a otra máquina. Cada definición apunta a los GGUF de esa
 exportación, sin referencias a los assets congelados. `comparison.toml` referencia
-ambos TOML mediante rutas relativas y conserva los catálogos para evaluar
-componentes aislados. La evaluación end-to-end usa la factoría de producción.
+ambos TOML mediante rutas relativas. La evaluación usa únicamente los pipelines
+completos y la factoría de producción, sin catálogos de componentes aislados.
 
 `--compressor` acepta los identificadores registrados (`identity`, `head-tail`,
 `positive-rules`) y las antiguas referencias Python correspondientes a esas clases.

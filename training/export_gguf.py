@@ -47,7 +47,7 @@ def pipeline_configs(args, models):
 
 
 def write_comparison(args, models):
-    """Production definitions plus the existing isolated-component experiments."""
+    """Production definitions and a suite referencing only complete pipelines."""
     configs = pipeline_configs(args, models)
     for name, config in configs.items():
         data = config.model_dump(mode="json")
@@ -56,37 +56,10 @@ def write_comparison(args, models):
             lines.extend(["", f"[{section}]"])
             lines.extend(f"{key} = {toml_value(value)}" for key, value in data[section].items())
         (args.output_dir / f"{name}-pipeline.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    # The legacy catalogues serve isolated experiments only. End-to-end always
-    # builds the external pipeline TOMLs via ci_triage.configuration.
-    from ci_triage.configuration.registry import COMPRESSORS
-
     lines = [
         "seed = 42",
         f"pipelines = {toml_value([f'./{name}-pipeline.toml' for name in configs])}",
-        f"max_tokens = {args.compression_tokens}",
-        "[tokenizer]",
-        'name = "qwen"',
-        'factory = "ci_triage.tokenizer:LlamaCppTokenizer"',
-        "[tokenizer.kwargs]",
-        f"model_name = {toml_value(str(models['base']))}",
-        "[[compressors]]",
-        'name = "compression"',
-        f"factory = {toml_value(COMPRESSORS[configs['base'].compressor.type])}",
-        f"kwargs = {toml_value(configs['base'].compressor.kwargs)}",
-        "[[policies]]",
-        'name = "rules"',
-        'factory = "ci_triage.decision.rule_based_policy:RuleBasedDecisionPolicy"',
-        f"kwargs = {toml_value(configs['base'].policy.kwargs)}",
     ]
-    for name, config in configs.items():
-        lines.extend(
-            [
-                "[[diagnosers]]",
-                f"name = {toml_value(name)}",
-                'factory = "ci_triage.diagnosis.llama_cpp_diagnoser:LlamaCppDiagnoser"',
-                f"kwargs = {toml_value(config.diagnoser.kwargs)}",
-            ]
-        )
     path = args.output_dir / "comparison.toml"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
