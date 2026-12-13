@@ -24,6 +24,15 @@ help:
 	@echo "make eval-dev Run evaluation on TRAIN"
 	@echo "make eval-frontier  Preview three frontier inputs per sample offline (send only with --send)"
 
+data:
+	$(PYTHON) scripts/download_dataset.py
+
+models:
+	$(PYTHON) scripts/download_models.py
+
+verify:
+	$(PYTHON) scripts/verify_assets.py
+
 setup: deps
 	$(MAKE) data
 	$(MAKE) models
@@ -33,14 +42,7 @@ deps:
 	uv sync --locked --group eval
 	npm --prefix client ci
 
-data:
-	$(PYTHON) scripts/download_dataset.py
 
-models:
-	$(PYTHON) scripts/download_models.py
-
-verify:
-	$(PYTHON) scripts/verify_assets.py
 
 serve:
 	uv run --no-sync ci-triage-server --config $(CONFIG)

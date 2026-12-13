@@ -4,6 +4,69 @@ Diagnóstico local de fallos de CI mediante pipelines declarativos. CLI, HTTP y
 evaluación construyen los mismos componentes desde TOML. El pipeline por defecto
 es **`positive-rules`**; `qwen3-base` y `qwen3-tuned` usan inferencia local GGUF.
 
+## Setup
+```bash
+make setup # Descargar y verificar datos y modelos
+```
+
+## Comandos
+```bash
+# Consultar ayuda
+uv run ci-triage --help
+uv run ci-triage-server --help
+
+# Listar pipelines
+uv run ci-triage --list-pipelines
+
+# Diagnosticar una petición JSON
+uv run ci-triage request.json --pipeline positive-rules
+
+# Leer la petición desde stdin
+uv run ci-triage < request.json
+
+# Arrancar el servidor
+uv run ci-triage-server --host 127.0.0.1 --port 8000
+```
+
+## Instalacion
+
+### Dependencias necesarias
+
+- **Base para trabajar con el repositorio completo:** Git, Make, uv, Node.js y npm.
+  uv gestiona Python y las dependencias Python; Node.js y npm se usan para el cliente TypeScript.
+- **Generación del dataset:** GitHub CLI (`gh`), autenticado con `gh auth login`,
+  y la variable `GITHUB_TOKEN` para descargar los logs de GitHub Actions.
+  El etiquetado con el modelo profesor requiere además `OPENROUTER_API_KEY`.
+- **Entrenamiento y exportación:** las dependencias del grupo `training`, una GPU
+  NVIDIA compatible con CUDA y BF16, y un checkout de `llama.cpp` con las dependencias
+  de `convert_hf_to_gguf.py` y el ejecutable `llama-quantize` compilado. Para compilarlo
+  hacen falta CMake y un compilador C/C++.
+
+Configura las credenciales antes de generar y etiquetar el dataset:
+
+```bash
+export GITHUB_TOKEN="$(gh auth token)"
+export OPENROUTER_API_KEY="tu-clave-de-openrouter"
+```
+
+### Descargar e instalar UV
+
+#### Linux y macOS:
+```
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+#### Windows:
+```
+irm https://astral.sh/uv/install.ps1 | iex
+```
+
+### Resolucion de dependencias Python
+
+Instalar la version de Python especificada en .python-version
+```
+uv python install
+```
+
 ## Ejecutar
 
 Con los modelos ya adquiridos y verificados en

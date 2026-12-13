@@ -5,111 +5,22 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import re
 import shutil
-import subprocess
 import tarfile
 import tempfile
-import tomllib
 from pathlib import Path, PurePosixPath
-from urllib.error import HTTPError, URLError
-from urllib.parse import unquote, urlsplit
-from urllib.request import urlopen
 
-from ci_triage.paths import ASSETS_CONFIG, DATASETS_DIR
+from asset_utils import (
+    ASSET_ERRORS,
+    ensure_file,
+    load_dataset_config,
+    require_directory,
+    sha256,
+    verify_checksum,
+)
+from ci_triage.paths import DATASETS_DIR
 
 LOGGER = logging.getLogger(__name__)
-
-
-def sha256(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def verify_checksum(path: Path, expected: str) -> None:
-    actual = sha256(path)
-    if actual != expected:
-        raise ValueError(f"SHA-256 mismatch for {path}\nExpected: {expected}\nActual:   {actual}")
-
-
-def load_config() -> dict[str, str]:
-    with ASSETS_CONFIG.open("rb") as stream:
-        dataset = tomllib.load(stream)["dataset"]
-
-    fields = ("name", "version", "filename", "url", "sha256")
-    for key in fields:
-        if not isinstance(dataset.get(key), str) or not dataset[key].strip():
-            raise ValueError(f"Missing or invalid [dataset].{key}")
-
-    for key in ("name", "filename"):
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", dataset[key]):
-            raise ValueError(f"Invalid [dataset].{key}: {dataset[key]!r}")
-
-    if not dataset["filename"].endswith(".tar.gz"):
-        raise ValueError("Expected a .tar.gz dataset archive")
-    if dataset["filename"] == dataset["name"]:
-        raise ValueError("Archive filename and dataset directory must differ")
-    if not re.fullmatch(r"[a-fA-F0-9]{64}", dataset["sha256"]):
-        raise ValueError("Expected a 64-character hexadecimal SHA-256")
-    url = urlsplit(dataset["url"])
-    if url.scheme != "https" or not url.hostname or url.username or url.password:
-        raise ValueError("Dataset URL must be HTTPS without embedded credentials")
-
-    return {key: dataset[key].lower() if key == "sha256" else dataset[key] for key in fields}
-
-
-def download(url: str, destination: Path) -> None:
-    """Use HTTPS, falling back to authenticated gh for private GitHub releases."""
-    try:
-        with urlopen(url, timeout=60) as response, destination.open("wb") as out:
-            if urlsplit(response.geturl()).scheme != "https":
-                raise ValueError("Dataset download redirected to a non-HTTPS URL")
-            shutil.copyfileobj(response, out)
-    except HTTPError as exc:
-        parts = urlsplit(url)
-        match = re.fullmatch(r"/([^/]+)/([^/]+)/releases/download/([^/]+)/([^/]+)", parts.path)
-        if exc.code not in (401, 403, 404) or parts.hostname != "github.com" or not match:
-            raise
-        if shutil.which("gh") is None:
-            raise RuntimeError("GitHub download denied. For private releases, install gh and authenticate.") from exc
-        owner, repo, tag, filename = (unquote(value) for value in match.groups())
-        LOGGER.info("Trying authenticated GitHub CLI download")
-        subprocess.run(
-            [
-                "gh",
-                "release",
-                "download",
-                "--repo",
-                f"{owner}/{repo}",
-                "--pattern",
-                filename,
-                "--output",
-                str(destination),
-                "--clobber",
-                "--",
-                tag,
-            ],
-            check=True,
-        )
-
-
-def ensure_archive(config: dict[str, str], archive: Path) -> None:
-    if archive.is_symlink():
-        raise ValueError(f"Refusing symbolic-link archive: {archive}")
-    if archive.exists():
-        if not archive.is_file():
-            raise ValueError(f"Archive is not a regular file: {archive}")
-        LOGGER.info("Verifying existing archive: %s", archive)
-        verify_checksum(archive, config["sha256"])
-        return
-
-    LOGGER.info("Downloading %s", config["url"])
-    # The final filename only appears after the complete download passes SHA-256.
-    with tempfile.TemporaryDirectory(prefix=".dataset-download-", dir=archive.parent) as tmp:
-        partial = Path(tmp) / archive.name
-        download(config["url"], partial)
-        verify_checksum(partial, config["sha256"])
-        partial.rename(archive)
 
 
 def archive_files(archive: tarfile.TarFile, name: str) -> dict[PurePosixPath, tarfile.TarInfo]:
@@ -206,12 +117,26 @@ def verify_installation(
             raise ValueError(f"Installed dataset file differs: {path}")
 
 
+def verify_dataset(config: dict[str, str]) -> Path:
+    """Verify the archive and every extracted file without modifying anything."""
+    require_directory(DATASETS_DIR)
+    archive_path = DATASETS_DIR / config["filename"]
+    destination = DATASETS_DIR / config["name"]
+    verify_checksum(archive_path, config["sha256"])
+    require_directory(destination)
+    with tarfile.open(archive_path, "r:gz") as archive:
+        files = archive_files(archive, config["name"])
+        verify_installation(archive, files, destination)
+    return destination
+
+
 def install(config: dict[str, str]) -> Path:
     DATASETS_DIR.mkdir(parents=True, exist_ok=True)
     archive_path = DATASETS_DIR / config["filename"]
     destination = DATASETS_DIR / config["name"]
 
-    ensure_archive(config, archive_path)
+    require_directory(DATASETS_DIR)
+    ensure_file(config, archive_path)
     with tarfile.open(archive_path, "r:gz") as archive:
         files = archive_files(archive, config["name"])
         if destination.is_symlink():
@@ -241,19 +166,9 @@ def install(config: dict[str, str]) -> Path:
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     try:
-        config = load_config()
+        config = load_dataset_config()
         destination = install(config)
-    except (
-        OSError,
-        ValueError,
-        KeyError,
-        TypeError,
-        RuntimeError,
-        tarfile.TarError,
-        URLError,
-        subprocess.CalledProcessError,
-        EOFError,
-    ) as exc:
+    except ASSET_ERRORS as exc:
         LOGGER.error("%s", exc)
         return 1
     LOGGER.info("Dataset %s v%s ready at %s", config["name"], config["version"], destination)

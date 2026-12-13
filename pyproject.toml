@@ -5,10 +5,8 @@ description = "Prueba tecnica 540"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "llama-cpp-python>=0.3.38",
     "pydantic>=2.14.4",
-    "requests>=2.34.2",
-    "sentencepiece>=0.2.3",
-    "transformers>=5.27.0",
 ]
 
 [project.scripts]
@@ -16,8 +14,11 @@ ci-triage = "ci_triage:main"
 ci-triage-server = "ci_triage.api:main"
 
 [project.optional-dependencies]
-inference = [
-    "llama-cpp-python>=0.3.38",
+# Keep existing --extra inference commands compatible.
+inference = []
+huggingface = [
+    "sentencepiece>=0.2.3",
+    "transformers>=5.27.0",
 ]
 
 [build-system]
@@ -26,20 +27,26 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "matplotlib>=3.11.2",
-    "numpy>=2.5.5",
-    "pandas>=3.1.2",
-    "psutil>=7.2.2",
-    "tqdm>=4.70.1",
+    { include-group = "eval" },
     "pytest>=9.2.0",
+    "pytest-cov",
     "ruff>=0.17.6",
-    "scikit-learn>=1.10.0",
+]
+data = [
+    "matplotlib>=3.11.2",
+    "requests>=2.34.2",
+    "sentencepiece>=0.2.3",
+    "transformers>=5.27.0",
+    "urllib3",
 ]
 eval = [
+    "ipykernel",
+    "ipython",
     "matplotlib>=3.11.2",
     "numpy>=2.5.5",
     "pandas>=3.1.2",
     "psutil>=7.2.2",
+    "requests>=2.34.2",
     "tqdm>=4.70.1",
     "scikit-learn>=1.10.0",
 ]
@@ -48,7 +55,9 @@ training = [
     "liger-kernel>=0.8.6",
     "peft>=0.22.0",
     "safetensors>=0.8.0",
+    "sentencepiece>=0.2.3",
     "torch>=2.15.0",
+    "transformers>=5.27.0",
 ]
 
 [tool.ruff]
