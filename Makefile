@@ -8,8 +8,9 @@ EVAL_SPLIT ?= eval
 EVAL_OUTPUT ?= evaluation/results/production_$(EVAL_SPLIT)
 EVAL_HISTORY ?= --assume-first-triage
 EVAL_ARGS ?=
+TABLE_RUNS ?= $(EVAL_OUTPUT)
 
-.PHONY: help setup deps data models serve test eval eval-frontier \
+.PHONY: help setup deps data models serve test eval eval-with-frontier-reference eval-table eval-frontier \
         eval-dev check verify deps-client build-client \
 		test-client check-client test-unit test-integration \
 		test-coverage format format-check lint lint-fix \
@@ -17,12 +18,10 @@ EVAL_ARGS ?=
 
 help:
 	@echo "make setup    Install dependencies and assets"
-	@echo "make serve    Start HTTP service"
+	@echo "make eval     Evaluate local pipelines on EVAL and print a Markdown table"
 	@echo "make test     Run tests"
-	@echo "make eval     Run evaluation (TRAIN by default; EVAL_SPLIT=eval for final evaluation)"
-	@echo "             EVAL_CONFIG=path.toml EVAL_OUTPUT=new-directory EVAL_ARGS='...'"
-	@echo "make eval-dev Run evaluation on TRAIN"
-	@echo "make eval-frontier  Preview three frontier inputs per sample offline (send only with --send)"
+	@echo "make serve    Start HTTP service"
+	@echo "make check    Check formatting, lint and TypeScript types"
 
 data:
 	$(PYTHON) scripts/download_dataset.py
@@ -42,19 +41,23 @@ deps:
 	uv sync --locked --group eval
 	npm --prefix client ci
 
-
-
 serve:
 	uv run --no-sync ci-triage-server --config $(CONFIG)
 
 test:
 	$(PYTEST)
 	$(MAKE) test-client
-	$(MAKE) test-unit
 
-eval:
-	$(PYTHON) -m evaluation.runner --no-frontier --config "$(EVAL_CONFIG)" \
+eval: EVAL_REFERENCE_ARGS = --no-frontier
+eval-with-frontier-reference: EVAL_REFERENCE_ARGS =
+
+eval eval-with-frontier-reference:
+	$(PYTHON) -m evaluation.runner $(EVAL_REFERENCE_ARGS) --config "$(EVAL_CONFIG)" \
 		--split "$(EVAL_SPLIT)" --output "$(EVAL_OUTPUT)" $(EVAL_HISTORY) $(EVAL_ARGS)
+	@$(MAKE) --no-print-directory eval-table TABLE_RUNS="$(EVAL_OUTPUT)"
+
+eval-table:
+	@$(PYTHON) -m evaluation.table $(TABLE_RUNS)
 
 eval-frontier:
 	$(PYTHON) -m evaluation.frontier --config "$(EVAL_CONFIG)" \
@@ -63,9 +66,7 @@ eval-frontier:
 eval-dev:
 	$(MAKE) eval EVAL_SPLIT=train
 
-check:
-	uv run --no-sync ruff check .
-	$(MAKE) check-client
+check: format-check lint check-client
 
 deps-client:
 	npm --prefix client ci
@@ -102,8 +103,6 @@ lint:
 
 lint-fix:
 	uv run --no-sync ruff check --fix .
-
-check: format-check lint
 
 check-gpu:
 	$(PYTHON) -c "from llama_cpp import llama_supports_gpu_offload; print(llama_supports_gpu_offload())"

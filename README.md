@@ -22,6 +22,94 @@ git clone https://github.com/kdotdot/ci-triage.git
 make setup # Descargar y verificar datos y modelos
 ```
 
+## Comandos con Make
+
+Ejecuta estos comandos desde la raíz del repositorio. `make` o `make help`
+muestra los cinco comandos principales:
+
+| Comando | Descripción |
+| --- | --- |
+| `make setup` | Instala las dependencias Python y del cliente, descarga el dataset y los modelos, y verifica los recursos. |
+| `make eval` | Evalúa los pipelines locales sobre el split **EVAL**, sin referencias frontera, e imprime una tabla Markdown al terminar correctamente. |
+| `make test` | Ejecuta todos los tests Python, incluidos los de integración, y los tests del cliente TypeScript. |
+| `make serve` | Arranca el servicio HTTP con el pipeline `positive-rules` por defecto. |
+| `make check` | Comprueba formato y lint de Python y tipos de TypeScript, sin corregir archivos. |
+
+Para seleccionar otro pipeline al arrancar el servicio:
+
+```bash
+make serve CONFIG=qwen3-tuned-1-7
+```
+
+### Evaluación local y con referencias
+
+`make eval` usa `--no-frontier`. Por defecto lee
+`evaluation/configs/production.toml`, evalúa el split `eval` y guarda los resultados
+en `evaluation/results/production_eval`. `make eval-dev` evalúa sobre `train`.
+El historial predeterminado es `--assume-first-triage`: supone que no hubo intentos
+previos de triage.
+
+```bash
+# Evaluación local final, con un directorio de salida nuevo
+make eval EVAL_OUTPUT=evaluation/results/production_eval_v2
+
+# Evaluación local de desarrollo
+make eval-dev EVAL_OUTPUT=evaluation/results/production_train_v2
+
+# Reanudar una ejecución compatible que ya tenga run.json
+make eval EVAL_OUTPUT=evaluation/results/production_eval_v2 EVAL_ARGS='--resume'
+
+# Evaluación local junto con referencias frontera ya guardadas
+make eval-with-frontier-reference \
+  EVAL_OUTPUT=evaluation/results/combined_eval_v2 \
+  EVAL_ARGS='--frontier-dir evaluation/references/flash-lite'
+```
+
+`eval-with-frontier-reference` permite incorporar las referencias guardadas;
+sin `--frontier-dir`, busca las del split en el directorio configurado. No llama
+a una API externa. Las referencias deben estar completas y corresponder a las
+mismas peticiones. Ambos comandos de evaluación imprimen la tabla Markdown
+cuando la evaluación termina sin errores.
+
+Puedes ajustar `EVAL_CONFIG`, `EVAL_SPLIT`, `EVAL_OUTPUT`, `EVAL_HISTORY` y
+`EVAL_ARGS`. Cambiar `EVAL_OUTPUT` solo cambia el destino: para seleccionar TRAIN
+usa `EVAL_SPLIT=train` o `make eval-dev`. Usa un directorio nuevo para cada
+evaluación, salvo que estés reanudando una ejecución compatible con `--resume`.
+
+`make eval-frontier` prepara las entradas del modelo frontera sin enviarlas.
+Para generar referencias mediante la API se usa `EVAL_ARGS='--send'`, que requiere
+`OPENROUTER_API_KEY` y consume créditos. Consulta la
+[guía de evaluación frontera](evaluation/README.md#comparar-los-tres-compresores-con-un-modelo-frontera).
+
+### Tablas Markdown de resultados guardados
+
+`make eval-table` genera la tabla sin ejecutar inferencia ni modificar resultados.
+Por defecto lee `EVAL_OUTPUT`; `TABLE_RUNS` permite combinar varios directorios:
+
+```bash
+make eval-table EVAL_OUTPUT=evaluation/results/production_eval > tabla.md
+
+make eval-table \
+  TABLE_RUNS="evaluation/results/flash-lite evaluation/results/production_eval" \
+  > comparacion.md
+```
+
+La tabla incluye diagnóstico, decisión, compresión, evidencia, memoria, latencia
+y coste por 100 llamadas válidas. Para el coste, `local-fix` se considera exitoso
+cuando la referencia es `lint` con acción `local-fix`. Al combinar resultados,
+cada experimento conserva las muestras de su ejecución.
+
+### Comprobaciones y mantenimiento
+
+También están disponibles `make test-unit`, `make test-integration` y
+`make test-client` para ejecutar cada grupo por separado. `make test-coverage`
+mide la cobertura de `ci_triage` con los tests unitarios y genera un informe HTML.
+
+`make format` aplica el formato de Python y `make lint-fix` aplica las correcciones
+automáticas de Ruff. Para comprobarlos por separado sin cambios, usa
+`make format-check` y `make lint`. `make check-client` comprueba los tipos y
+`make build-client` compila el cliente TypeScript.
+
 ## Comandos
 ```bash
 # Consultar ayuda
