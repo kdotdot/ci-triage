@@ -28,7 +28,7 @@ def test_production_evaluation_provenance_and_sequential_release(backend, reques
     )
     loader = SimpleNamespace(dataset_dir=root, iter_samples=lambda _, **kwargs: iter([(request, record)]))
     experiment = tmp_path / "experiment.toml"
-    experiment.write_text('pipelines=["qwen3-base", "qwen3-tuned"]\n')
+    experiment.write_text('pipelines=["qwen3-base-1-7", "qwen3-tuned-1-7"]\n')
     suite = Suite.read(experiment)
     build = evaluation_config.build_pipeline
     built = []
@@ -47,17 +47,17 @@ def test_production_evaluation_provenance_and_sequential_release(backend, reques
         output=output,
         config_path=experiment,
     )
-    assert built == ["qwen3-base", "qwen3-tuned"]
+    assert built == ["qwen3-base-1-7", "qwen3-tuned-1-7"]
     assert all(result["failed"] == 0 for result in results if result["group"] == "all")
     assert all(model.closed for model in backend.instances)
     metadata = json.loads((output / "run.json").read_text())
     provenance = metadata["reproducibility"]
-    assert len(provenance["artifact_hashes"]) == 2
-    recorded = provenance["pipelines"]["qwen3-tuned"]
-    assert recorded["resources"]["diagnoser"]["asset"] == "models.tuned"
-    assert recorded["resources"]["diagnoser"]["sha256"] == "..."
+    assert len(provenance["artifact_hashes"]) == 3
+    recorded = provenance["pipelines"]["qwen3-tuned-1-7"]
+    assert recorded["resources"]["diagnoser"]["asset"] == "models.tuned_md"
+    assert recorded["resources"]["diagnoser"]["sha256"] == backend.manifest["models"]["tuned_md"]["sha256"]
     assert recorded["config"]["diagnoser"]["kwargs"]["n_ctx"] == 4096
-    assert recorded["config"]["model"] == load_pipeline_config("qwen3-tuned").model.model_dump()
+    assert recorded["config"]["model"] == load_pipeline_config("qwen3-tuned-1-7").model.model_dump()
 
 
 def test_external_paths_relative_to_experiment(tmp_path, monkeypatch):

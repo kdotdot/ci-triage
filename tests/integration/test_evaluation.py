@@ -208,7 +208,7 @@ def test_resume_rejects_changed_inputs(backend, dataset, tmp_path, change):
         data["annotation"]["cause"] = "test"
         path.write_text(json.dumps(data))
     elif change == "model":
-        (backend.model_dir / "models-v1.0.0/base-Q4_K_M.gguf").write_bytes(b"changed model")
+        (backend.model_dir / "models-v1.0.0/Qwen3-0.6b-base-Q4_K_M.gguf").write_bytes(b"changed model")
     elif change == "history":
         kwargs["loader"] = Dataloader(
             dataset, history_provider=lambda sid: [{"headSha": sid, "cause": "flaky", "action": "retry"}]

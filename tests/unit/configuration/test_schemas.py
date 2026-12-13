@@ -47,7 +47,7 @@ def test_component_structure():
     "category,kwargs",
     [
         ("compressor", {"unrecognized": 1}),
-        ("tokenizer", {"asset": "models.base", "model_name": "other"}),
+        ("tokenizer", {"asset": "models.base_sm", "model_name": "other"}),
         ("tokenizer", {"asset": "dataset"}),
         ("tokenizer", {"asset": None}),
         ("tokenizer", {"model_name": " "}),
@@ -56,7 +56,7 @@ def test_component_structure():
         ("diagnoser", {"min_strength": "0.6"}),
         ("policy", {"min_confidence": 0.9, "retry_confidence": 0.8}),
         ("policy", {"max_retries": 10}),
-        ("policy", {"asset": "models.base"}),
+        ("policy", {"asset": "models.base_sm"}),
     ],
 )
 def test_bad_constructor_arguments(category, kwargs):
@@ -79,14 +79,15 @@ def test_bad_constructor_arguments(category, kwargs):
     ],
 )
 def test_inference_arguments(kwargs):
-    data = load_pipeline_config("qwen3-base").model_dump()
+    data = load_pipeline_config("qwen3-base-1-7").model_dump()
     data["diagnoser"]["kwargs"].update(kwargs)
     with pytest.raises(ValidationError, match="diagnoser"):
         PipelineConfig.model_validate(data)
 
 
-def test_experimental_equivalence():
-    base, tuned = [load_pipeline_config(name).model_dump() for name in ("qwen3-base", "qwen3-tuned")]
+@pytest.mark.parametrize("size", ["0-6", "1-7"])
+def test_experimental_equivalence(size):
+    base, tuned = [load_pipeline_config(f"qwen3-{variant}-{size}").model_dump() for variant in ("base", "tuned")]
     for data in (base, tuned):
         data.pop("name")
         data.pop("model")

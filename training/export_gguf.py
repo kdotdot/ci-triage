@@ -30,7 +30,7 @@ def pipeline_configs(args, models):
     compressor = compressor_identifier(args.compressor)
     configs = {}
     for name, path in models.items():
-        data = load_pipeline_config("qwen3-base").model_dump()
+        data = load_pipeline_config("qwen3-base-1-7").model_dump()
         data.update(name=name, compression_max_tokens=args.compression_tokens)
         data["model"] = {"name": "qwen3-" + name, "version": args.quantization}
         data["tokenizer"]["kwargs"] = {"model_name": str(models["base"])}

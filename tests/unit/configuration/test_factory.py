@@ -10,14 +10,16 @@ from ci_triage.configuration.factory import close_components, describe_pipeline
 from ci_triage.contracts import TriageRequest
 
 
-def test_assets_and_arguments_and_metadata(backend, request_payload):
-    config = load_pipeline_config("qwen3-tuned")
+@pytest.mark.parametrize("variant", ["base", "tuned"])
+@pytest.mark.parametrize("size,asset_size", [("0-6", "sm"), ("1-7", "md")])
+def test_assets_and_arguments_and_metadata(backend, request_payload, variant, size, asset_size):
+    config = load_pipeline_config(f"qwen3-{variant}-{size}")
     original = config.model_dump()
     pipeline = build_pipeline(config)
     assert len(backend.instances) == 1
     model = backend.instances[0]
     assert pipeline.tokenizer.backend is model
-    assert model.kwargs["model_path"].endswith("models-v1.0.0/tuned-Q4_K_M.gguf")
+    assert Path(model.kwargs["model_path"]) == backend.assets[f"{variant}_{asset_size}"]
     assert model.kwargs["n_ctx"] == 4096 and model.kwargs["n_threads"] == 8
     assert model.kwargs["n_gpu_layers"] == 0
     assert config.model_dump() == original
@@ -31,7 +33,7 @@ def test_assets_and_arguments_and_metadata(backend, request_payload):
 
 @pytest.mark.parametrize("absolute", [False, True])
 def test_experimental_models(backend, absolute):
-    config = load_pipeline_config("qwen3-tuned")
+    config = load_pipeline_config("qwen3-tuned-1-7")
     path = backend.model_dir / "experiment.gguf"
     path.write_bytes(b"model")
     config.diagnoser.kwargs.pop("asset")
@@ -42,14 +44,14 @@ def test_experimental_models(backend, absolute):
 
 
 def test_all_resources_checked_before_loading_any_model(backend):
-    (backend.model_dir / "models-v1.0.0/tuned-Q4_K_M.gguf").unlink()
+    (backend.model_dir / "models-v1.0.0/Qwen3-1.7b-tuned-Q4_K_M.gguf").unlink()
     with pytest.raises(FileNotFoundError, match="diagnoser.*tuned.*MODELS_DIR"):
-        load_pipeline("qwen3-tuned")
+        load_pipeline("qwen3-tuned-1-7")
     assert not backend.instances
 
 
 def test_mutated_config_revalidated_before_loading(backend):
-    config = load_pipeline_config("qwen3-tuned")
+    config = load_pipeline_config("qwen3-tuned-1-7")
     config.policy.kwargs["min_confidence"] = 2
     with pytest.raises(ValueError, match="policy"):
         build_pipeline(config)
@@ -57,13 +59,13 @@ def test_mutated_config_revalidated_before_loading(backend):
 
 
 def test_invalid_asset_before_loading(backend, tmp_path, monkeypatch):
-    config = load_pipeline_config("qwen3-base")
+    config = load_pipeline_config("qwen3-base-1-7")
     config.diagnoser.kwargs["asset"] = "models.missing"
     with pytest.raises(ValueError, match="Unknown asset"):
         build_pipeline(config)
     assert not backend.instances
     manifest = tmp_path / "assets.toml"
-    manifest.write_text('[models.base]\nrevision="../escape"\nfilename="model.gguf"')
+    manifest.write_text('[models.base_sm]\nrevision="../escape"\nfilename="model.gguf"')
     monkeypatch.setattr(paths, "ASSETS_CONFIG", manifest)
     with pytest.raises(ValueError, match="revision"):
         load_pipeline("positive-rules")
@@ -71,7 +73,7 @@ def test_invalid_asset_before_loading(backend, tmp_path, monkeypatch):
 
 
 def test_effective_budget_and_failure_cleanup(backend):
-    config = load_pipeline_config("qwen3-base")
+    config = load_pipeline_config("qwen3-base-1-7")
     config.diagnoser.kwargs.update(n_ctx=256, max_tokens=192)
     with pytest.raises(ValueError, match="Context cannot hold"):
         build_pipeline(config)
@@ -79,12 +81,12 @@ def test_effective_budget_and_failure_cleanup(backend):
 
 
 def test_description_records_defaults_and_declared_assets(backend):
-    config = load_pipeline_config("qwen3-tuned")
+    config = load_pipeline_config("qwen3-tuned-1-7")
     config.policy.kwargs = {}
     description = describe_pipeline(config)
     assert description["config"]["policy"]["kwargs"] == {"min_confidence": 0.8, "retry_confidence": 0.95}
-    assert description["resources"]["diagnoser"]["asset"] == "models.tuned"
-    assert description["resources"]["diagnoser"]["sha256"] == "..."  # Not a verified checksum.
+    assert description["resources"]["diagnoser"]["asset"] == "models.tuned_md"
+    assert description["resources"]["diagnoser"]["sha256"] == backend.manifest["models"]["tuned_md"]["sha256"]
     assert Path(description["resources"]["tokenizer"]["path"]).is_file()
     assert not backend.instances
 
@@ -138,6 +140,6 @@ def test_constructor_failure_releases_previously_loaded_backend(backend, monkeyp
         raise ValueError("bad model")
 
     monkeypatch.setattr(LlamaCppDiagnoser, "__init__", fail)
-    with pytest.raises(ValueError, match="qwen3-tuned, diagnoser: bad model"):
-        load_pipeline("qwen3-tuned")
+    with pytest.raises(ValueError, match="qwen3-tuned-1-7, diagnoser: bad model"):
+        load_pipeline("qwen3-tuned-1-7")
     assert not backend.instances

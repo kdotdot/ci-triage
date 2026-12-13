@@ -1,5 +1,6 @@
 import json
 import sys
+import tomllib
 from types import SimpleNamespace
 
 import pytest
@@ -11,10 +12,13 @@ from ci_triage import paths
 def backend(tmp_path, monkeypatch):
     """Local fake GGUFs and backend; no optional inference dependency or weights."""
     model_dir = tmp_path / "models"
-    release = model_dir / "models-v1.0.0"
-    release.mkdir(parents=True)
-    for name in ("base", "tuned"):
-        (release / f"{name}-Q4_K_M.gguf").write_bytes(b"fake gguf " + name.encode())
+    manifest = tomllib.loads((paths.CONFIGS_DIR / "assets.toml").read_text())
+    assets = {}
+    for name, metadata in manifest["models"].items():
+        path = model_dir / metadata["revision"] / metadata["filename"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fake gguf " + name.encode())
+        assets[name] = path
     monkeypatch.setattr(paths, "MODELS_DIR", model_dir)
     monkeypatch.setattr(paths, "ASSETS_CONFIG", paths.CONFIGS_DIR / "assets.toml")
     instances = []
@@ -23,6 +27,7 @@ def backend(tmp_path, monkeypatch):
         def __init__(self, **kwargs):
             self.kwargs = kwargs
             self.closed = False
+            self.completions = []
             instances.append(self)
 
         def tokenize(self, text, *, add_bos, special):
@@ -30,6 +35,7 @@ def backend(tmp_path, monkeypatch):
 
         def create_completion(self, **kwargs):
             assert len(kwargs["prompt"]) + kwargs["max_tokens"] <= self.kwargs["n_ctx"]
+            self.completions.append(kwargs)
             return {
                 "choices": [
                     {
@@ -57,7 +63,7 @@ def backend(tmp_path, monkeypatch):
             LlamaGrammar=SimpleNamespace(from_json_schema=lambda *a, **k: object()),
         ),
     )
-    return SimpleNamespace(instances=instances, model_dir=model_dir)
+    return SimpleNamespace(instances=instances, model_dir=model_dir, assets=assets, manifest=manifest)
 
 
 @pytest.fixture
