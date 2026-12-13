@@ -5,16 +5,30 @@ filename = "failed_gh_ci-v1.0.0.tar.gz"
 url = "https://github.com/kdotdot/ci-triage/releases/download/dataset-v1.0.0/failed_gh_ci-v1.0.0.tar.gz"
 sha256 = "3ce6112778485b7517914ee69d495dad87a1ac43d7a1bba5ba446c95deb8f38b"
 
-[models.base]
+[models.base_sm]
 repository = "kdotdot/ci-triage"
 revision = "models-v1.0.0"
-filename = "base-Q4_K_M.gguf"
+filename = "Qwen3-0.6b-base-Q4_K_M.gguf"
 url = "..."
 sha256 = "..."
 
-[models.tuned]
+[models.tuned_sm]
 repository = "kdotdot/ci-triage"
 revision = "models-v1.0.0"
-filename = "tuned-Q4_K_M.gguf"
+filename = "Qwen3-0.6b-tuned-Q4_K_M.gguf"
+url = "..."
+sha256 = "..."
+
+[models.base_md]
+repository = "kdotdot/ci-triage"
+revision = "models-v1.0.0"
+filename = "Qwen3-1.7b-base-Q4_K_M.gguf"
+url = "..."
+sha256 = "..."
+
+[models.tuned_md]
+repository = "kdotdot/ci-triage"
+revision = "models-v1.0.0"
+filename = "Qwen3-1.7b-tuned-Q4_K_M.gguf"
 url = "..."
 sha256 = "..."

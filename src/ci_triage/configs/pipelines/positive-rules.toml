@@ -10,7 +10,7 @@ version = "1.0.0"
 type = "llama-cpp"
 
 [tokenizer.kwargs]
-asset = "models.base"
+asset = "models.base_sm"
 
 [compressor]
 type = "positive-rules"

@@ -1,16 +1,16 @@
-name = "qwen3-tuned"
+name = "qwen3-base-1-7"
 schema_version = 1
 compression_max_tokens = 4096
 
 [model]
-name = "qwen3-1.7b-tuned"
+name = "qwen3-1.7b-base"
 version = "1.0.0"
 
 [tokenizer]
 type = "llama-cpp"
 
 [tokenizer.kwargs]
-asset = "models.base"
+asset = "models.base_sm"
 
 [compressor]
 type = "positive-rules"
@@ -19,7 +19,7 @@ type = "positive-rules"
 type = "llama-cpp"
 
 [diagnoser.kwargs]
-asset = "models.tuned"
+asset = "models.base_md"
 n_ctx = 4096
 max_tokens = 192
 n_threads = 8
