@@ -4,7 +4,7 @@ CONFIG ?= positive-rules
 PYTHON := uv run --no-sync python
 PYTEST := $(PYTHON) -m pytest
 EVAL_CONFIG ?= evaluation/configs/production.toml
-EVAL_SPLIT ?= train
+EVAL_SPLIT ?= eval
 EVAL_OUTPUT ?= evaluation/results/production_$(EVAL_SPLIT)
 EVAL_HISTORY ?= --assume-first-triage
 EVAL_ARGS ?=
@@ -53,7 +53,7 @@ test:
 	$(MAKE) test-unit
 
 eval:
-	$(PYTHON) -m evaluation.runner --config "$(EVAL_CONFIG)" \
+	$(PYTHON) -m evaluation.runner --no-frontier --config "$(EVAL_CONFIG)" \
 		--split "$(EVAL_SPLIT)" --output "$(EVAL_OUTPUT)" $(EVAL_HISTORY) $(EVAL_ARGS)
 
 eval-frontier:

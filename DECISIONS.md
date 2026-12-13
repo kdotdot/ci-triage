@@ -461,6 +461,13 @@ El modelo local devuelve actualmente confidence=1.0
 Tercera: evaluamos recomendaciones de actuación, no resoluciones efectivas.
 La adecuación de retry y local-fix se estima mediante las anotaciones de referencia. No podemos garantizar que estas acciones resuelvan los fallos históricos.
 
+No decidir retry dos veces para el mismo headSha. La política rechaza otro reintento si figura uno anterior para ese commit. Depende de que el consumidor envíe correctamente previousAttempts
+
+Cada evidencia coincide literalmente con el log y su número de línea. El pipeline valida los índices y extrae el texto del log original.
+
+Como máximo el 3 % de fallos reales termina en retry. No está acreditado para todas las configuraciones. -> Depende de la configuracion. Parametro de evaluacion
+
+
 ## Trabajo futuro
 
 Ampliar la evaluacion a informacion resolutiva y contextual. Out of the scope of the current research work.
@@ -478,3 +485,6 @@ La confianza del modelo local siempre es 1.0. Estudiar como producir valores de 
 Separar datos de evaluacion (no test) para el fine-tuning en lugar de utilizar 3 epochs independientemente de lo que ocurra...
 
 - **RQ2**	¿Cuánto contexto se puede eliminar sin perder evidencia **diagnóstica, contextual y resolutiva**?.
+
+[ ] Ante fallo o demora, el cliente devuelve escalate y nunca bloquea. Parcial: el servidor devuelve escalate ante excepciones durante el diagnóstico, pero no hay un límite de tiempo de inferencia. El timeout HTTP de 10 segundos solo limita operaciones del socket.
+
