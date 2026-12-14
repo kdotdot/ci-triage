@@ -99,8 +99,6 @@ def test_shared_budget_in_pipeline_and_evaluation(diagnoser):
     [
         [],
         {"cause": "type", "confidence": 0.5},
-        {"cause": "type", "evidence_lines": [99], "root_cause": None, "proposed_action": None},
-        {"cause": "type", "evidence_lines": [], "root_cause": None, "proposed_action": None},
     ],
 )
 def test_fallback_keeps_poc_confidence(diagnoser, payload):
@@ -108,6 +106,45 @@ def test_fallback_keeps_poc_confidence(diagnoser, payload):
     result = diagnoser.diagnose([LogLine(line_number=2, content="error TS2322: bad type")])
     assert result.cause == "unknown" and result.confidence == 1.0
     assert diagnoser.diagnose([]).confidence == 1.0
+
+
+@pytest.mark.parametrize("evidence_lines", [[99], []])
+@pytest.mark.parametrize("cause,proposed_action", [("type", "retry"), ("flaky", "retry"), ("lint", "local-fix")])
+def test_missing_valid_evidence_preserves_cause_but_forces_escalation(
+    diagnoser, evidence_lines, cause, proposed_action
+):
+    diagnoser.model.payload = {
+        "cause": cause,
+        "evidence_lines": evidence_lines,
+        "root_cause": "Reported failure",
+        "proposed_action": proposed_action,
+    }
+    diagnosis = diagnoser.diagnose([LogLine(line_number=2, content="error TS2322: bad type")])
+    assert diagnosis.cause == cause
+    assert diagnosis.confidence == 1.0
+    assert diagnosis.root_cause == "Reported failure"
+    assert diagnosis.evidence_lines == []
+    assert diagnosis.proposed_action == "escalate"
+
+    pipeline = TriagePipeline(
+        PositiveRuleCompressor(),
+        diagnoser,
+        RuleBasedDecisionPolicy(),
+        ModelInfo(name="qwen", version="poc"),
+        tokenizer=object(),  # The diagnoser supplies its own tokenizer.
+    )
+    result = pipeline.run(request())
+    assert result.cause == cause
+    assert result.action == "escalate"
+    assert result.evidence == []
+
+
+def test_invalid_citations_do_not_discard_valid_evidence(diagnoser):
+    diagnoser.model.payload["evidence_lines"] = [99, 2, 2, -1]
+    result = diagnoser.diagnose([LogLine(line_number=2, content="error TS2322: bad type")])
+    assert result.cause == "type" and result.confidence == 1.0
+    assert result.evidence_lines == [2]
+    assert result.root_cause == "Type error"
 
 
 def test_training_prepares_same_prompt_and_loss_mask(monkeypatch):

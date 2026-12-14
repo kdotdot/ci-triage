@@ -82,7 +82,7 @@ def headline(rows):
 def test_production_and_reproducibility(backend, dataset, tmp_path):
     first, second = tmp_path / "first", tmp_path / "second"
     results = headline(run_suite(dataset, first))
-    assert len(results) == 3
+    assert [row["experiment"] for row in results] == [spec.name for spec in Suite.read(CONFIG).experiments()]
     assert all(r["samples"] == 8 and r["failed"] == 0 for r in results)
     assert all(r["token_reduction"] is not None and r["peak_rss_bytes"] > 0 for r in results)
     run_suite(dataset, second)
