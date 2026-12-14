@@ -5,7 +5,9 @@ evaluation/references/
 !.vscode/settings.json
 !.vscode/extensions.json
 
-dev/
+# dev/
+dev/_results
+dev/artifacts
 artifacts/*
 
 # TypeScript
