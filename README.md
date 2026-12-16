@@ -86,6 +86,30 @@ El catálogo incluye `identity-rules`, `head-tail-rules`, `positive-rules`,
 También puedes pasar una ruta TOML. Las definiciones están en
 [src/ci_triage/configs/pipelines](src/ci_triage/configs/pipelines).
 
+### Probar una muestra con el cliente TypeScript
+
+Con el dataset instalado y Node.js con soporte nativo de TypeScript (probado en v26), inicia el servidor con
+`make serve`. En otra terminal, desde la raíz del proyecto, ejecuta uno de estos ejemplos.
+
+```bash
+npm --prefix client start -- --split eval --sample_n 1
+npm --prefix client start -- --split train --sample_n 2 --open
+```
+
+`--sample_n` empieza en 1 y sigue el orden de las filas no vacías del manifiesto
+de `train` o `eval`. El cliente simula el primer triage (`previousAttempts: []`)
+y envía solo la petición a `http://127.0.0.1:8000/v1/triage`.
+La consola muestra cuatro secciones en orden: `TriageRequest` (con el log
+completo), el log comprimido con sus números de línea originales, `TriageResult`
+y `annotation`. El cliente solicita `Accept: application/x-ndjson` para mostrar
+la compresión antes de que termine el diagnóstico. Sin esa cabecera, el servidor
+sigue devolviendo únicamente el JSON de `TriageResult`. `--open` abre el log original
+en el editor de texto predeterminado del sistema.
+
+Si el servidor falla, la respuesta es inválida o se agotan los 10 segundos,
+el cliente devuelve `escalate` con `model.name = "client-fallback"` y termina
+con código 1. Comprueba que `make serve` esté en ejecución.
+
 ## Evaluación
 
 `make eval` usa [production.toml](evaluation/configs/production.toml), el split
@@ -174,7 +198,7 @@ Para instalar las dependencias de entrenamiento, usa
 | `data/` | Adquisición y documentación del dataset. |
 | `scripts/` | Descarga y verificación de recursos. |
 | `tests/` | Tests unitarios y de integración de Python. |
-| `client/` | Cliente TypeScript mínimo. |
+| `client/` | Cliente TypeScript para probar muestras del dataset por HTTP. |
 
 Consulta el [enunciado](ENUNCIADO.md), las [decisiones](DECISIONS.md),
 la [ficha del dataset](data/DATASHEET.md) y el
@@ -182,9 +206,8 @@ la [ficha del dataset](data/DATASHEET.md) y el
 
 ## Limitaciones
 
-El cliente TypeScript todavía no implementa la llamada de triage con timeout y
-fallback. Los adaptadores Python devuelven `escalate` ante errores de ejecución,
-pero no imponen un límite total de inferencia; el consumidor necesita su propio
-timeout. Los tests no acreditan por sí solos la latencia, la memoria ni el límite
+El timeout de 10 segundos del cliente TypeScript limita la espera del cliente.
+El servidor Python puede continuar la inferencia tras la desconexión.
+Los tests no acreditan por sí solos la latencia, la memoria ni el límite
 del 3 % de reintentos sobre fallos reales: esas condiciones se comprueban con
 resultados de evaluación sobre los modelos y hardware utilizados.

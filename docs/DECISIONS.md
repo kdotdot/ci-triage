@@ -67,7 +67,7 @@ La confianza del modelo local es una constante de la prueba de concepto, no una 
 El ejemplo `ci-triage < log.txt` omite los metadatos e historial exigidos por el contrato. Se ha priorizado el contrato: **CLI y HTTP reciben el mismo JSON completo**, sin inventar datos para un log aislado. Omitir `previousAttempts` produce un error de validación; evitar reintentos repetidos depende del historial que envíe el consumidor.
 
 En evaluación se declara la suposición de primer triage cuando falta historial.
-No se presenta como un hecho observado. Python se eligió por integración y tiempo; esa elección no sustituye el cliente TypeScript solicitado, que sigue pendiente.
+No se presenta como un hecho observado. Python se eligió por integración y tiempo. El cliente TypeScript permite comparar las respuestas HTTP con las anotaciones del dataset.
 
 ### Menor coste calculado no significa mejor decisión
 
@@ -85,7 +85,7 @@ El **3 %** se calcula sobre causas de referencia `test`, `type` y `build`, no so
 | Dataset y revisión humana | Mínimos cubiertos según la [ficha del dataset](data/DATASHEET.md): 386 logs, 10 repositorios, varios ecosistemas incluido TypeScript y 128 revisiones manuales. |
 | Evidencia literal y numerada | Implementado y probado. Garantiza trazabilidad, no la corrección del diagnóstico. |
 | No repetir retry para el mismo SHA | Implementado y probado con el historial recibido: bloquea cualquier retry anterior para ese SHA. |
-| Fallo o demora sin bloquear | Parcial: hay fallback ante excepciones de ejecución. Faltan el cliente y el límite total de inferencia; el timeout del socket no basta. |
+| Fallo o demora sin bloquear | El cliente TypeScript devuelve `escalate` ante errores o tras 10 s de espera. El servidor puede seguir procesando la petición. |
 | Evaluación de las cuatro alternativas | Hay resultados. `make eval` ejecuta los locales; la comparación con frontera requiere `make eval-with-frontier-reference`. |
 | Privacidad | La inferencia local no envía logs fuera. Profesor y frontera son experimentos externos explícitos, no candidatos de producción local. |
 | Latencia, memoria y límite del 3 % | Medidos por configuración; no cumplidos de forma general. |
