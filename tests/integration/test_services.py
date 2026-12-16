@@ -274,3 +274,36 @@ def test_http_bind_failure_releases_backend(backend, monkeypatch):
     with pytest.raises(OSError, match="test address unavailable"):
         api.TriageServer(("127.0.0.1", 0), "positive-rules")
     assert len(backend.instances) == 1 and backend.instances[0].closed
+
+
+def test_sample_viewer_receives_compression_before_diagnosis(backend, request_payload):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    request_payload["log"] = "setup\nerror TS2322: tipo inválido\n"
+    body = json.dumps(request_payload).encode()
+    connection = Mock()
+    connection.makefile.return_value = io.BytesIO(
+        b"POST /v1/triage HTTP/1.0\r\nAccept: application/x-ndjson\r\nContent-Type: application/json\r\n"
+        + f"Content-Length: {len(body)}\r\n\r\n".encode()
+        + body
+    )
+    pipeline = load_pipeline("identity-rules")
+    server = SimpleNamespace(pipeline=pipeline, pipeline_lock=Lock())
+    classify = pipeline.classifier.classify
+    observed = []
+
+    def capture(log):
+        observed.append(connection.sendall.call_args.args[0])
+        return classify(log)
+
+    pipeline.classifier.classify = capture
+    try:
+        api.TriageHandler(connection, ("127.0.0.1", 0), server)
+    finally:
+        api.close_components(pipeline)
+    headers, compressed, result = [call.args[0] for call in connection.sendall.call_args_list]
+    assert b"application/x-ndjson" in headers
+    assert observed == [compressed]
+    assert json.loads(compressed) == {"compressedLog": "1 setup\n2 error TS2322: tipo inválido"}
+    assert TriageResult.model_validate(json.loads(result)["result"]).cause == "type"

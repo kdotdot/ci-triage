@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from .configuration import load_pipeline
 from .configuration.factory import close_components
 from .contracts import TriageRequest
+from .pipeline import PipelineTrace
 from .runtime import DEFAULT_PIPELINE, run_safely
 
 
@@ -50,6 +51,10 @@ class TriageHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def write_event(self, payload):
+        self.wfile.write((json.dumps(payload, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8"))
+        self.wfile.flush()
+
     def do_POST(self):
         if self.path != "/v1/triage":
             self.respond(404, {"error": "Not found"})
@@ -75,11 +80,27 @@ class TriageHandler(BaseHTTPRequestHandler):
         except TimeoutError:
             self.respond(408, {"error": "Request body read timed out"})
             return
+        # The sample viewer can display compression while inference is still running.
+        trace = None
+        if self.headers.get("Accept") == "application/x-ndjson":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            trace = PipelineTrace(on_compressed=lambda log: self.write_event({"compressedLog": log.render()}))
+
         # Covers tokenization, compression and inference, including use of the
         # diagnoser's vocabulary outside its existing inference-only lock.
         with self.server.pipeline_lock:
-            result = run_safely(self.server.pipeline, request)
-        self.respond(200, result.model_dump(mode="json", by_alias=True))
+            result = run_safely(self.server.pipeline, request, trace=trace)
+        payload = result.model_dump(mode="json", by_alias=True)
+        if trace is None:
+            self.respond(200, payload)
+        else:
+            try:
+                self.write_event({"result": payload})
+            except (ConnectionError, TimeoutError):
+                return  # The client may have timed out during inference.
 
 
 def main(argv=None) -> int:

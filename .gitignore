@@ -1,6 +1,8 @@
 evaluation/results/
 evaluation/references/
 
+.DS_Store
+
 .vscode/*
 !.vscode/settings.json
 !.vscode/extensions.json

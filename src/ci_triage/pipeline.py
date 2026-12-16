@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from time import perf_counter
 
@@ -14,6 +15,7 @@ class PipelineTrace:
     tokenizer: Tokenizer | None = None
     budget: int = 0
     timings: dict[str, float] = field(default_factory=dict)
+    on_compressed: Callable[[CompressedLog], None] | None = None
 
 
 class TriagePipeline:
@@ -48,6 +50,8 @@ class TriagePipeline:
         )
 
         compression_end = perf_counter()
+        if trace is not None and trace.on_compressed is not None:
+            trace.on_compressed(compressed)
         diagnosis = self.classifier.classify(compressed)
         diagnosis_end = perf_counter()
         if not set(diagnosis.evidence_lines) <= {line.line_number for line in compressed.text}:
